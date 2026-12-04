@@ -27,4 +27,4 @@ services:
       start_period: 180s
     # Spike: fp32 peak of 2578 MiB (2 x 1024 tokens) plus 30% headroom.
     mem_limit: 4g
-    cpus: 4.0
+    cpus: ${MINI_CPU_LIMIT:-4}

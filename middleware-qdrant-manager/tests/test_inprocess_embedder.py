@@ -143,8 +143,7 @@ async def test_blocks_of_mini_batch_size_preserve_order(tmp_path):
 
     results = await embedder.embed(texts)
 
-    assert [len(call) for call in fake.calls] == [2, 2, 1]
-    assert [text for block in fake.calls for text in block] == texts
+    assert fake.calls == [[text] for text in texts]
     assert [r.sparse.text for r in results] == texts
     assert set(fake.batch_sizes) == {MINI_BATCH_SIZE}
     await embedder.close()
@@ -380,13 +379,14 @@ async def test_query_overtakes_blocks_queued_by_concurrent_ingest_calls(tmp_path
     await asyncio.gather(query, *ingest)
 
     order = [call[0] for call in fake.calls]
-    assert order == [
+    assert order[:5] == [
         "doc0a",
         MINI_QUERY_PROMPT + "domanda",
         "doc1a",
         "doc2a",
         "doc3a",
     ]
+    assert sorted(order[5:]) == [batch[1] for batch in batches]
     assert fake.max_active == 1
     await embedder.close()
 

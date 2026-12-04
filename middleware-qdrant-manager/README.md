@@ -790,10 +790,10 @@ above still holds; these rules change or add to it.
   unavailable"` or `"Qdrant version could not be read: server-side BM25 needs
   1.19.0 or later"`. ONNX Runtime logs a harmless GPU device-discovery
   warning while it loads.
-- **One inference at a time, in blocks of two texts, searches first.** A
-  search waits at most for the ingest block already running, plus the
-  searches queued before it, however many blocks the running ingests have
-  queued. The next inference starts only when the worker thread of the
+- **One text at a time, searches first.** A search waits at most for the
+  passage already being embedded, plus the searches queued before it,
+  however many texts the running ingests have queued. The next inference
+  starts only when the worker thread of the
   previous one has finished, even if its request timed out or its client
   went away. The cost: a steady stream of searches holds an ingest back.
 - **No reranker.** `rerank` defaults to `false` whatever
@@ -811,8 +811,10 @@ above still holds; these rules change or add to it.
   `profile: "mini"`, so a `basic` or `advanced` collection reports as
   incompatible (409 `embedding_contract_mismatch`), and the other way round.
   The existing reindex migrates it.
-- **Its own container limits.** The middleware gets `mem_limit: 4g` and
-  `cpus: 4.0` under `mini`, against 1 GiB otherwise.
+- **Its own container limits.** The mini middleware gets 4 GiB and a quota
+  of four CPUs by default. To benchmark eight threads, set both
+  `INPROCESS_EMBED_THREADS=8` and `MINI_CPU_LIMIT=8` on a Docker host with
+  at least eight CPUs available. The quota applies to the whole middleware.
 
 ## Capabilities and limits
 
@@ -861,9 +863,8 @@ above still holds; these rules change or add to it.
   (`advanced` reads 32768 on GPU, 2048 on CPU). Its BM25 side still reads the full text, so a
   long chunk is found by all its words but represented in meaning by its head
   alone.
-- Embed fast under `mini`: one inference runs at a time, in blocks of two
-  texts. Indicatively — a laptop measurement, not a guarantee — about
-  0.3 chunks/s for ~500-token chunks with 4 threads.
+- Predict reindex speed from the number of points alone. Dense inference
+  time depends on passage length, available CPU and concurrent searches.
 
 ### Data directories
 

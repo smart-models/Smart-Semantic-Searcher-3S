@@ -31,7 +31,7 @@ MINI_QUERY_PROMPT = (
     "that answer the query\nQuery:"
 )
 MINI_MAX_TOKENS = 1024
-MINI_BATCH_SIZE = 2
+MINI_BATCH_SIZE = 1
 
 BM25_MODEL = "qdrant/bm25"
 # Applied by Qdrant to the sparse vector's ``Document`` input. Nested values
