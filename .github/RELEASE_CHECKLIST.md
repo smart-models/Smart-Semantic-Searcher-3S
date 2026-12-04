@@ -77,7 +77,7 @@ BLOCKED; never substitute a mock or an old run silently.
    [dependency update/audit procedure](../scripts/README.md#auditing-dependencies).
    Require the read-only security-constraint check and OSV audit to pass; retain
    `04-security-constraints.log`, `04-dependency-audit.log`,
-   `04-dependency-audit.json` and the four SBOM files under `04-sbom/`.
+   `04-dependency-audit.json` and the five SBOM files under `04-sbom/`.
    Verifier exits 1 (vulnerable), 2 (error) and 3 (OSV unavailable) all block
    acceptance. A passing audit may still list advisories under `accepted`;
    confirm each rationale in `requirements/audit-accepted.txt` still holds.

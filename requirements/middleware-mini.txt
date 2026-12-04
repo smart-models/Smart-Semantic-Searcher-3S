@@ -1,0 +1,8 @@
+# Extra direct pins for the middleware-mini image; installed on top of
+# middleware.txt. Transitive pins live in
+# requirements/locks/middleware-mini-py311-linux.txt and are applied only
+# inside Docker builds. huggingface-hub is direct because the init container
+# calls snapshot_download itself.
+fastembed==0.9.1
+onnxruntime==1.27.0
+huggingface-hub==1.33.0

@@ -130,6 +130,7 @@ jobs:
           --require dependency-audit.log
           --require dependency-audit.json
           --require sbom/middleware-py311-linux.cdx.json
+          --require sbom/middleware-mini-py311-linux.cdx.json
           --require sbom/embedder-cpu-py311-linux.cdx.json
           --require sbom/embedder-gpu-py310-linux.cdx.json
           --require sbom/mcp-py311-linux.cdx.json

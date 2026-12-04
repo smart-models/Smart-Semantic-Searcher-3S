@@ -49,6 +49,45 @@ USER appuser
 EXPOSE 6336
 CMD ["python3", "-m", "uvicorn", "qdrant_middleware.main:app", "--host", "0.0.0.0", "--port", "6336"]
 
+# Mini middleware dependency environment: the middleware plus FastEmbed.
+FROM middleware-builder AS middleware-mini-builder
+
+RUN pip install --no-compile \
+        -r requirements/middleware-mini.txt \
+        -c requirements/locks/middleware-mini-py311-linux.txt
+
+# Mini middleware runtime: the middleware stage with FastEmbed in /opt/venv.
+FROM python:3.11-slim-bookworm@sha256:b18992999dbe963a45a8a4da40ac2b1975be1a776d939d098c647482bcad5cba AS middleware-mini
+
+LABEL org.opencontainers.image.title="hybrid-manager-middleware-mini" \
+      org.opencontainers.image.description="Smart Semantic Searcher FastAPI middleware with the in-process mini embedder" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_COMPILE=1 \
+    HF_HUB_OFFLINE=1 \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    PATH="/opt/venv/bin:$PATH"
+
+RUN groupadd --gid 1000 appuser \
+    && useradd --uid 1000 --gid appuser --shell /bin/bash --create-home appuser
+
+WORKDIR /app/middleware-qdrant-manager
+COPY --from=middleware-mini-builder --chown=appuser:appuser /opt/venv /opt/venv
+COPY --chown=appuser:appuser middleware-qdrant-manager/qdrant_middleware/ qdrant_middleware/
+COPY --chown=appuser:appuser middleware-qdrant-manager/frontend/ frontend/
+# LICENSE, NOTICE and the licence texts NOTICE refers to travel with the code.
+COPY --chown=appuser:appuser LICENSE NOTICE /app/
+COPY --chown=appuser:appuser LICENSES/ /app/LICENSES/
+RUN mkdir -p data && chown -R appuser:appuser /app/middleware-qdrant-manager
+
+USER appuser
+EXPOSE 6336
+CMD ["python3", "-m", "uvicorn", "qdrant_middleware.main:app", "--host", "0.0.0.0", "--port", "6336"]
+
 # MCP server dependency environment.
 FROM python:3.11-slim-bookworm@sha256:b18992999dbe963a45a8a4da40ac2b1975be1a776d939d098c647482bcad5cba AS smart-qdrant-mcp-builder
 

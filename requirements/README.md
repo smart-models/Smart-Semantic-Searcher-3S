@@ -28,6 +28,7 @@ not serving images and do not substitute for rebuilding an affected target.
 | [shared.txt](shared.txt) | Direct pins shared by service requirement inputs. |
 | [middleware.txt](middleware.txt) | Middleware API/client dependencies, including shared inputs. |
 | [mcp.txt](mcp.txt) | MCP transport/server dependencies, including shared inputs. |
+| [middleware-mini.txt](middleware-mini.txt) | Extra direct pins for the `middleware-mini` image (FastEmbed, ONNX Runtime, `huggingface-hub`); installed on top of `middleware.txt`. The standard middleware and CI never install them. |
 | [embedder-base.txt](embedder-base.txt) | Common embedding/reranking HTTP, model and numeric dependencies. |
 | [embedder-cpu.txt](embedder-cpu.txt) | Base include plus CPU Torch and ONNX packages, with Python-version markers. |
 | [embedder-gpu.txt](embedder-gpu.txt) | Base include plus the CUDA Torch wheel source and pin. |
@@ -35,11 +36,12 @@ not serving images and do not substitute for rebuilding an affected target.
 | [ci.txt](ci.txt) | Offline-suite environment: dev, middleware and MCP inputs plus the numeric/runtime imports used by embedder tests. It deliberately does not install the full model stack. |
 | [security-constraints.txt](security-constraints.txt) | Exact transitive security overrides with rationale; input to `scripts/security_constraints.py`. |
 | [audit-accepted.txt](audit-accepted.txt) | Advisories with no installable fix, each accepted until a review date with rationale; input to `scripts/verify_dependencies.py`. |
-| [locks/](locks/) | Four resolved Linux image environments; consumed as Docker build constraints. |
+| [locks/](locks/) | Five resolved Linux image environments; consumed as Docker build constraints. |
 
 | Lock | Target environment |
 |---|---|
 | [middleware-py311-linux.txt](locks/middleware-py311-linux.txt) | Middleware, Python 3.11. |
+| [middleware-mini-py311-linux.txt](locks/middleware-mini-py311-linux.txt) | Mini middleware (`middleware-mini` target: middleware plus FastEmbed), Python 3.11. |
 | [mcp-py311-linux.txt](locks/mcp-py311-linux.txt) | MCP server, Python 3.11. |
 | [embedder-cpu-py311-linux.txt](locks/embedder-cpu-py311-linux.txt) | CPU embedder, Python 3.11. |
 | [embedder-gpu-py310-linux.txt](locks/embedder-gpu-py310-linux.txt) | GPU embedder, Python 3.10. |
