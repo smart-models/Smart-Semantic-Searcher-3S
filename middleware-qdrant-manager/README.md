@@ -33,8 +33,8 @@ there is no reranker — see [Under the mini profile](#under-the-mini-profile).
 **What it owns:**
 
 1. **Collections** — create, inspect, verify, update, reindex, or delete Qdrant
-   collections pre-configured for Smart Embedder hybrid search (dense 1024-dim
-   + sparse, TurboQuant, HNSW).
+   collections pre-configured for hybrid search (dense 1024-dim + sparse,
+   TurboQuant, HNSW).
 2. **Ingest** — accept text chunks, embed them, upsert them into Qdrant.
 3. **Search** — embed a query, let Qdrant run server-side RRF/DBSF fusion,
    optionally rerank through Smart Embedder's cross-encoder, return ranked
@@ -752,7 +752,7 @@ above still holds; these rules change or add to it.
   `Qdrant/Qwen3-Embedding-0.6B-onnx` at the pinned revision
   `af95f2c416ffe9379369ad64f9113e865db6112c`: 1024 dimensions, with the
   same query prompt as `advanced`. Each text is truncated at 1024 tokens
-  (`advanced` reads 32768).
+  (`advanced` reads 32768 on GPU, 2048 on CPU).
 - **Sparse: BM25 computed by Qdrant.** The middleware sends the text as a
   `qdrant/bm25` document and Qdrant tokenizes it server-side, on the full
   text, with fixed options:
@@ -765,12 +765,18 @@ above still holds; these rules change or add to it.
   `.mini-model-complete` last. The middleware mounts that volume read-only
   at `INPROCESS_MODEL_DIR`, runs with `HF_HUB_OFFLINE=1`, and refuses a model
   whose marker does not match the pinned revision.
-- **The model loads in the background.** `/livez` answers at once; `/readyz`
-  is 503 until the model is loaded and the Qdrant version is known to support
-  BM25. Under `mini` its body adds `embedder_detail` and
-  `rerank_available: false`; the standard body is unchanged.
-  `embedder_detail` is `null` once ready, otherwise one of `"loading"`, the
-  load error (for example `"model not prepared: run the middleware-init-mini
+- **The middleware accepts no connection until the model is loaded.** ONNX
+  Runtime holds the interpreter lock while it creates its session, so the load
+  cannot run beside the event loop: the port stays closed for about 15-20
+  seconds from a local SSD volume and longer on slow storage (a first run over
+  a Windows bind mount took 116 seconds), and `/livez` does not answer in that
+  window. `compose.mini.yml` therefore gives the middleware's healthcheck
+  `start_period: 180s`. `/readyz` is 503 afterwards only if the load failed or
+  the Qdrant version is not known to support BM25. Under `mini` its body adds
+  `embedder_detail` and `rerank_available: false`; the standard body is
+  unchanged. `embedder_detail` is `null` once ready, otherwise one of
+  `"loading"` (transient and rarely visible, since the port opens only after
+  the load), the load error (for example `"model not prepared: run the middleware-init-mini
   container"`), `"Qdrant <version> is older than 1.15.2: server-side BM25 is
   unavailable"` or `"Qdrant version could not be read: server-side BM25 needs
   1.15.2 or later"`. ONNX Runtime logs a harmless GPU device-discovery
@@ -817,8 +823,8 @@ above still holds; these rules change or add to it.
 **You cannot:**
 
 - Store or search vectors you produced elsewhere — the middleware always embeds
-  through Smart Embedder, and a collection's embedding contract is stamped at
-  creation.
+  the text itself (through Smart Embedder, or in-process under `mini`), and a
+  collection's embedding contract is stamped at creation.
 - Ingest a file the middleware host cannot see. `data/` is a read-only mount;
   staging a file into it is an operator step outside the API.
 - Ingest a whole large corpus in one call — `INGEST_MAX_CHUNKS` (default 10000)
@@ -839,7 +845,7 @@ above still holds; these rules change or add to it.
   language-neutral and does not stem, so a search for "rotate" does not match
   "rotating".
 - Have the `mini` dense model read past the first 1024 tokens of a chunk
-  (`advanced` reads 32768). Its BM25 side still reads the full text, so a
+  (`advanced` reads 32768 on GPU, 2048 on CPU). Its BM25 side still reads the full text, so a
   long chunk is found by all its words but represented in meaning by its head
   alone.
 - Embed fast under `mini`: one inference runs at a time, in blocks of two
@@ -946,7 +952,7 @@ it is destructive against `e2e_`-prefixed collections.
 | `503` on every protected route | `/readyz` is false: a dependency is unreachable in the cached probe. | `GET /health` for which one; under `mini`, also `GET /readyz` for its `embedder_detail`. |
 | `422` with `code: "rerank_unavailable"` | `mini` only: a search sent `"rerank": true`, and there is no reranker. | Omit `rerank` or set it to `false`. |
 | `422` with `code: "sparse_idf_required"` | `mini` only: a create or a schema-toggle update sent `sparse_idf: false`; Qdrant's BM25 needs the IDF modifier. | Send `sparse_idf: true`. |
-| `503` with `code: "embedder_loading"` | `mini` only: the in-process model is still loading after a start. | Wait until `/readyz` answers 200. |
+| `503` with `code: "embedder_loading"` | `mini` only: a request reached the in-process embedder while its model was still loading. Rarely seen: the port opens only after the load, and the readiness gate answers first with `dependencies_unavailable`. | Wait until `/readyz` answers 200. |
 | `503` with `code: "embedder_unavailable"` | `mini` only: the in-process model failed to load, most often with `model not prepared: run the middleware-init-mini container`. Not retryable. | Rerun `up cpu mini`, which runs `middleware-init-mini` first, and read that container's logs. |
 | `/readyz` `embedder_detail` says Qdrant is older than 1.15.2, or that its version could not be read | `mini` only: server-side BM25 needs Qdrant 1.15.2 or later. | Upgrade Qdrant, or use the bundled one (`QDRANT_BUNDLED=true`). |
 | `409` "Collection vectors are being regenerated" | A reindex job is pending on the collection. | Poll `GET .../reindex`, or cancel it. |

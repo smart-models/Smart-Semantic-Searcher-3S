@@ -19,6 +19,12 @@ services:
       middleware-init-mini:
         condition: service_completed_successfully
         restart: true
+    # The model load holds the GIL, so the port stays closed for about 15-20 s
+    # on a local SSD volume and longer on slow storage; failed probes in that
+    # window must not count. Only start_period is overridden: the test and the
+    # rest of the healthcheck are the base ones.
+    healthcheck:
+      start_period: 180s
     # Spike: fp32 peak of 2578 MiB (2 x 1024 tokens) plus 30% headroom.
     mem_limit: 4g
     cpus: 4.0
