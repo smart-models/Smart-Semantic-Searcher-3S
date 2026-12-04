@@ -11,9 +11,11 @@ app factory imports this module in every profile.
 """
 
 import asyncio
+import contextlib
 import logging
+from collections import deque
 from pathlib import Path
-from typing import Callable, Iterable, Protocol, Sequence
+from typing import Callable, Iterable, Protocol, Sequence, TypeVar
 
 import anyio.to_thread
 from fastapi import HTTPException
@@ -51,6 +53,7 @@ class DenseModel(Protocol):
 
 
 ModelFactory = Callable[[Path, int], DenseModel]
+_Result = TypeVar("_Result")
 
 
 def _default_model_factory(path: Path, threads: int) -> DenseModel:
@@ -84,6 +87,76 @@ def _default_model_factory(path: Path, threads: int) -> DenseModel:
     return model
 
 
+class _InferenceGate:
+    """Let one model call run at a time, with waiting searches served first.
+
+    The gate passes to the next caller when the worker thread finishes, not
+    when its caller stops waiting: a cancelled caller (a request timeout, a
+    dropped connection) cannot let a second inference start beside one that
+    is still running. Waiting searches always go before waiting ingest
+    blocks, so a steady stream of searches can hold an ingest back.
+    """
+
+    def __init__(self) -> None:
+        """Start free, with no waiters."""
+        self._busy = False
+        self._queries: deque[asyncio.Future[None]] = deque()
+        self._documents: deque[asyncio.Future[None]] = deque()
+
+    async def run(
+        self, func: Callable[..., _Result], *args: object, priority: bool
+    ) -> _Result:
+        """Run ``func(*args)`` in a worker thread once the gate is free.
+
+        Args:
+            func: Blocking callable to run.
+            *args: Its positional arguments.
+            priority: ``True`` for a search, which overtakes waiting blocks.
+
+        Returns:
+            What ``func`` returned.
+        """
+        await self.acquire(priority=priority)
+        try:
+            worker = asyncio.get_running_loop().run_in_executor(None, func, *args)
+        except BaseException:
+            self.release()
+            raise
+        worker.add_done_callback(lambda _: self.release())
+        # A cancelled caller leaves the worker running; its done callback
+        # still releases the gate, and only then can the next call start.
+        return await asyncio.shield(worker)
+
+    async def acquire(self, *, priority: bool) -> None:
+        """Wait for the gate, queued as a search or as an ingest block."""
+        if not self._busy:
+            self._busy = True
+            return
+        waiter = asyncio.get_running_loop().create_future()
+        queue = self._queries if priority else self._documents
+        queue.append(waiter)
+        try:
+            await waiter
+        except asyncio.CancelledError:
+            if waiter.done() and not waiter.cancelled():
+                # Granted just before the cancellation: pass the gate on.
+                self.release()
+            else:
+                with contextlib.suppress(ValueError):
+                    queue.remove(waiter)
+            raise
+
+    def release(self) -> None:
+        """Hand the gate to the next waiter, searches first, or free it."""
+        for queue in (self._queries, self._documents):
+            while queue:
+                waiter = queue.popleft()
+                if not waiter.done():
+                    waiter.set_result(None)
+                    return
+        self._busy = False
+
+
 def _as_float_list(vector: Sequence[float]) -> list[float]:
     """Convert a numpy array or any float sequence to a plain ``list[float]``."""
     tolist = getattr(vector, "tolist", None)
@@ -112,9 +185,9 @@ class InProcessEmbedder:
         self._load_error: str | None = None
         self._load_task: asyncio.Task[None] | None = None
         self._closed = False
-        # Held per block of ``MINI_BATCH_SIZE`` texts, so a search waits for
-        # at most one block of an ingest. ``asyncio.Lock`` wakes FIFO.
-        self._inference_lock = asyncio.Lock()
+        # Taken per block of ``MINI_BATCH_SIZE`` texts: a search waits for the
+        # block already running and for the searches queued before it.
+        self._gate = _InferenceGate()
         self._contract = build_mini_contract()
 
     @property
@@ -189,15 +262,15 @@ class InProcessEmbedder:
                     "message": "The embedding model is still loading.",
                 },
             )
-        prompt = MINI_QUERY_PROMPT if input_type == "query" else ""
+        is_query = input_type == "query"
+        prompt = MINI_QUERY_PROMPT if is_query else ""
         dense_inputs = [prompt + text for text in texts]
         vectors: list[list[float]] = []
         for start in range(0, len(dense_inputs), MINI_BATCH_SIZE):
             block = dense_inputs[start : start + MINI_BATCH_SIZE]
-            async with self._inference_lock:
-                vectors.extend(
-                    await anyio.to_thread.run_sync(self._embed_block, model, block)
-                )
+            vectors.extend(
+                await self._gate.run(self._embed_block, model, block, priority=is_query)
+            )
         return [
             EmbeddingResult(
                 dense=vector,

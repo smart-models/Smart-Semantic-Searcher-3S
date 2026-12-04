@@ -356,6 +356,115 @@ async def test_query_waits_at_most_one_block_behind_an_ingest(tmp_path):
     await embedder.close()
 
 
+async def _wait_first_call(fake: FakeModel) -> None:
+    """Wait until the model has started its first (gated) call."""
+    while not fake.first_call_started.is_set():
+        await asyncio.sleep(0.005)
+
+
+async def test_query_overtakes_blocks_queued_by_concurrent_ingest_calls(tmp_path):
+    # An ingest embeds up to SMART_EMBEDDER_EMBED_CONCURRENCY batches at once,
+    # so several of its blocks can already be waiting when a search arrives.
+    fake = FakeModel()
+    fake.gate_first_call = True
+    embedder = await _ready_embedder(tmp_path, fake)
+
+    batches = [[f"doc{i}a", f"doc{i}b"] for i in range(4)]
+    ingest = [asyncio.create_task(embedder.embed(batches[0]))]
+    await _wait_first_call(fake)
+    ingest += [asyncio.create_task(embedder.embed(batch)) for batch in batches[1:]]
+    await asyncio.sleep(0.05)
+    query = asyncio.create_task(embedder.embed(["domanda"], input_type="query"))
+    await asyncio.sleep(0.05)
+    fake.release_first_call.set()
+    await asyncio.gather(query, *ingest)
+
+    order = [call[0] for call in fake.calls]
+    assert order == [
+        "doc0a",
+        MINI_QUERY_PROMPT + "domanda",
+        "doc1a",
+        "doc2a",
+        "doc3a",
+    ]
+    assert fake.max_active == 1
+    await embedder.close()
+
+
+async def test_cancelled_caller_holds_the_gate_until_its_worker_ends(tmp_path):
+    # A request timeout cancels the caller, but the worker thread keeps
+    # running: the next block may start only once that thread has finished.
+    fake = FakeModel()
+    fake.gate_first_call = True
+    embedder = await _ready_embedder(tmp_path, fake)
+    first = [f"a{i}" for i in range(MINI_BATCH_SIZE * 2)]
+    second = [f"b{i}" for i in range(MINI_BATCH_SIZE * 2)]
+
+    ingest_one = asyncio.create_task(embedder.embed(first))
+    await _wait_first_call(fake)
+    ingest_two = asyncio.create_task(embedder.embed(second))
+    await asyncio.sleep(0.02)
+    query = asyncio.create_task(embedder.embed(["domanda"], input_type="query"))
+    await asyncio.sleep(0.02)
+
+    ingest_one.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await ingest_one
+    await asyncio.sleep(0.1)
+    assert len(fake.calls) == 1
+    assert fake.active == 1
+
+    fake.release_first_call.set()
+    await asyncio.gather(ingest_two, query)
+
+    order = [call[0] for call in fake.calls]
+    assert order == [
+        first[0],
+        MINI_QUERY_PROMPT + "domanda",
+        second[0],
+        second[MINI_BATCH_SIZE],
+    ]
+    assert fake.max_active == 1
+    await embedder.close()
+
+
+async def test_cancelled_waiter_leaves_the_queue(tmp_path):
+    fake = FakeModel()
+    fake.gate_first_call = True
+    embedder = await _ready_embedder(tmp_path, fake)
+
+    running = asyncio.create_task(embedder.embed(["a"]))
+    await _wait_first_call(fake)
+    waiting = asyncio.create_task(embedder.embed(["b"]))
+    await asyncio.sleep(0.02)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    later = asyncio.create_task(embedder.embed(["c"]))
+    await asyncio.sleep(0.02)
+    fake.release_first_call.set()
+    await asyncio.gather(running, later)
+
+    assert [call[0] for call in fake.calls] == ["a", "c"]
+    await embedder.close()
+
+
+async def test_gate_passes_on_a_grant_whose_waiter_was_cancelled():
+    gate = client_module._InferenceGate()
+    await gate.acquire(priority=False)
+    granted = asyncio.create_task(gate.acquire(priority=False))
+    after = asyncio.create_task(gate.acquire(priority=False))
+    await asyncio.sleep(0)
+
+    # Grant the gate to ``granted``, then cancel it before it resumes.
+    gate.release()
+    granted.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await granted
+
+    await asyncio.wait_for(after, timeout=1)
+
+
 async def test_rerank_is_refused_with_rerank_unavailable(tmp_path):
     embedder = InProcessEmbedder(
         _settings(tmp_path), model_factory=lambda p, t: FakeModel()

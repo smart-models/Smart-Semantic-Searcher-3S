@@ -781,8 +781,12 @@ above still holds; these rules change or add to it.
   unavailable"` or `"Qdrant version could not be read: server-side BM25 needs
   1.15.2 or later"`. ONNX Runtime logs a harmless GPU device-discovery
   warning while it loads.
-- **One inference at a time, in blocks of two texts.** A search queued behind
-  an ingest waits for at most one block, not for the whole ingest.
+- **One inference at a time, in blocks of two texts, searches first.** A
+  search waits at most for the ingest block already running, plus the
+  searches queued before it, however many blocks the running ingests have
+  queued. The next inference starts only when the worker thread of the
+  previous one has finished, even if its request timed out or its client
+  went away. The cost: a steady stream of searches holds an ingest back.
 - **No reranker.** `rerank` defaults to `false` whatever
   `QUERY_DEFAULT_RERANK` says, and an explicit `"rerank": true` is refused
   with 422 `rerank_unavailable`. `/health` reports `embedder_profile: "mini"`
