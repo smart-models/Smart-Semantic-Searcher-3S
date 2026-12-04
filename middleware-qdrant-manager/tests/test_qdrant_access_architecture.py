@@ -89,6 +89,7 @@ _ALLOWED_COUNTS = Counter(
         ("api/routers/points.py", "scroll_points", "scroll"): 1,
         ("api/routers/points.py", "upsert_point", "upsert"): 1,
         ("services/collection_export.py", "build_export_document", "scroll"): 1,
+        ("services/health_probe.py", "_read_qdrant_version", "info"): 1,
         ("services/health_probe.py", "probe_once", "get_collections"): 1,
         ("services/query_executor.py", "_do", "query_points"): 1,
         (

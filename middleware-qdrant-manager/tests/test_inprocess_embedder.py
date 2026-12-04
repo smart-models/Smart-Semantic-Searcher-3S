@@ -1,7 +1,6 @@
 """Tests for the in-process embedder of the mini profile."""
 
 import asyncio
-import importlib
 import sys
 import threading
 import time
@@ -12,6 +11,7 @@ import pytest
 from fastapi import HTTPException
 from qdrant_client.models import Document
 
+from isolated_python import run_isolated
 from qdrant_middleware import __version__
 from qdrant_middleware.core.config import Settings
 from qdrant_middleware.inprocess import client as client_module
@@ -465,15 +465,18 @@ async def test_long_text_is_limited_to_max_tokens(tmp_path, monkeypatch):
     await embedder.close()
 
 
-def test_client_module_imports_without_fastembed(monkeypatch):
-    monkeypatch.setitem(sys.modules, "fastembed", None)
-
-    reloaded = importlib.reload(client_module)
-
-    assert hasattr(reloaded, "InProcessEmbedder")
-    assert not any(
-        name == "huggingface_hub" or name.startswith("huggingface_hub.")
-        for name in vars(reloaded)
+def test_client_module_imports_without_fastembed():
+    run_isolated(
+        """
+import sys
+sys.modules["fastembed"] = None
+import qdrant_middleware.inprocess.client as client
+assert hasattr(client, "InProcessEmbedder")
+assert not any(
+    name == "huggingface_hub" or name.startswith("huggingface_hub.")
+    for name in vars(client)
+)
+"""
     )
 
 

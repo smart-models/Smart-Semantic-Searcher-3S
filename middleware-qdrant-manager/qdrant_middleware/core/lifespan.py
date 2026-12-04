@@ -7,6 +7,8 @@ from fastapi import FastAPI
 
 from qdrant_middleware import __version__
 from qdrant_middleware.clients.embedder import EmbedderClient
+from qdrant_middleware.clients.embedder_factory import create_embedder
+from qdrant_middleware.inprocess.client import InProcessEmbedder
 from qdrant_middleware.middleware.metrics import server_info
 from qdrant_middleware.repositories.qdrant_collections import (
     align_strict_mode_configs,
@@ -58,7 +60,13 @@ async def lifespan(app: FastAPI):
             cleanup.push_async_callback(close_client, "qdrant_client", "close")
             await _align_existing_strict_mode(app.state.qdrant_client, settings)
             if getattr(app.state, "embedder", None) is None:
-                app.state.embedder = EmbedderClient(settings)
+                if getattr(settings, "embedding_backend", None) == "inprocess":
+                    app.state.embedder = create_embedder(settings)
+                else:
+                    app.state.embedder = EmbedderClient(settings)
+            local_embedder = app.state.embedder
+            if not isinstance(local_embedder, InProcessEmbedder):
+                local_embedder = None
             cleanup.push_async_callback(close_client, "embedder", "close")
             cleanup.push_async_callback(runtime.rate_limiter.stop_cleanup_task)
             runtime.rate_limiter.start_cleanup_task()
@@ -68,13 +76,23 @@ async def lifespan(app: FastAPI):
             server_info.info(
                 {"version": __version__, "collection": settings.collection_name}
             )
-            app.state.health_probe = HealthProbe(
-                app.state.qdrant_client,
-                settings.health_probe_interval,
-                embedder_url=str(settings.smart_embedder_url),
-                probe_timeout=settings.embedder_probe_timeout,
-                embedder_client_token=settings.smart_embedder_client_token_value,
-            )
+            if local_embedder is not None:
+                local_embedder.start_loading()
+                app.state.health_probe = HealthProbe(
+                    app.state.qdrant_client,
+                    settings.health_probe_interval,
+                    embedder_url=None,
+                    probe_timeout=settings.embedder_probe_timeout,
+                    local_embedder=local_embedder,
+                )
+            else:
+                app.state.health_probe = HealthProbe(
+                    app.state.qdrant_client,
+                    settings.health_probe_interval,
+                    embedder_url=str(settings.smart_embedder_url),
+                    probe_timeout=settings.embedder_probe_timeout,
+                    embedder_client_token=settings.smart_embedder_client_token_value,
+                )
             cleanup.push_async_callback(app.state.health_probe.stop)
             await app.state.health_probe.probe_once()
             app.state.health_probe.start()

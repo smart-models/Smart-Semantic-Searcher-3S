@@ -93,12 +93,31 @@ def get_vector_reindex_manager(request: Request):
     return manager
 
 
+def _uses_inprocess_backend(app) -> bool:
+    """Return whether the app serves embeddings from the in-process embedder."""
+    settings = getattr(app.state, "settings", None)
+    return getattr(settings, "embedding_backend", None) == "inprocess"
+
+
 def get_embedder_client(request: Request) -> EmbedderClient:
-    """Return the lazily created embedder client bound to app settings."""
+    """Return the app's embedder, creating the HTTP client lazily.
+
+    With the ``inprocess`` backend the lifespan owns the only instance: this
+    synchronous dependency runs in a threadpool without an event loop and could
+    not start the model load, so a missing instance is a 503, never a new one.
+    """
     state = request.app.state
     embedder = getattr(state, "embedder", None)
     if embedder is not None:
         return embedder
+    if _uses_inprocess_backend(request.app):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "embedder_unavailable",
+                "message": "The in-process embedder is not running.",
+            },
+        )
 
     lock = getattr(state, "embedder_lock", None)
     if lock is None:
@@ -165,17 +184,22 @@ def require_operational_readiness(request: Request) -> None:
     if qdrant_reachable and embedder_reachable:
         return
 
+    embedder_name = (
+        "in-process embedder"
+        if _uses_inprocess_backend(request.app)
+        else "Smart Embedder"
+    )
     unavailable = []
     if not qdrant_reachable:
         unavailable.append("Qdrant")
     if not embedder_reachable:
-        unavailable.append("Smart Embedder")
+        unavailable.append(embedder_name)
     raise HTTPException(
         status_code=503,
         detail={
             "code": "dependencies_unavailable",
             "message": (
-                "Operations are disabled until Qdrant and Smart Embedder "
+                f"Operations are disabled until Qdrant and {embedder_name} "
                 "are both reachable."
             ),
             "unavailable": unavailable,

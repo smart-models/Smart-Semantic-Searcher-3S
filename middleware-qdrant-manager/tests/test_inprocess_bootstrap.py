@@ -1,12 +1,11 @@
 """Tests for the mini profile model bootstrap run by the init container."""
 
-import importlib
 import os
-import sys
 from pathlib import Path
 
 import pytest
 
+from isolated_python import run_isolated
 from qdrant_middleware.core.config import Settings
 from qdrant_middleware.inprocess import bootstrap as bootstrap_module
 from qdrant_middleware.inprocess.bootstrap import (
@@ -261,6 +260,11 @@ def test_main_reads_the_default_dir_when_the_variable_is_unset(monkeypatch):
     assert seen == [Path(DEFAULT_MODEL_DIR)]
 
 
-def test_bootstrap_imports_without_huggingface_hub(monkeypatch):
-    monkeypatch.setitem(sys.modules, "huggingface_hub", None)
-    importlib.reload(bootstrap_module)
+def test_bootstrap_imports_without_huggingface_hub():
+    run_isolated(
+        """
+import sys
+sys.modules["huggingface_hub"] = None
+import qdrant_middleware.inprocess.bootstrap
+"""
+    )

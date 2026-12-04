@@ -25,12 +25,23 @@ async def livez():
 async def readyz(request: Request):
     """Return readiness only when Qdrant and Smart Embedder are reachable."""
     probe = request.app.state.health_probe
+    settings = request.app.state.settings
+    # The mini profile adds two keys; the standard body stays exactly as it was.
+    local_fields = (
+        {
+            "embedder_detail": getattr(probe, "embedder_detail", None),
+            "rerank_available": settings.rerank_available,
+        }
+        if settings.embedding_backend == "inprocess"
+        else {}
+    )
     if _dependencies_ready(probe):
         return {
             "status": "ready",
             "qdrant": "reachable",
             "collections": probe.collections,
             **_embedder_fields(probe),
+            **local_fields,
         }
     return JSONResponse(
         status_code=503,
@@ -40,6 +51,7 @@ async def readyz(request: Request):
             if getattr(probe, "reachable", False)
             else "unreachable",
             **_embedder_fields(probe),
+            **local_fields,
         },
     )
 
