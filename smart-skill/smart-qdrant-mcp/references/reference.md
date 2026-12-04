@@ -366,7 +366,7 @@ calls sharing one `source_id`.
 
 Under the CPU-only `mini` profile embedding is much slower (indicative, not a
 guarantee: about 0.3 chunks/s for ~500-token chunks on a 4-thread laptop), so
-a call carrying more than a few dozen chunks can outlast `MCP_HTTP_TIMEOUT`
+a call carrying more than about 20 chunks can outlast `MCP_HTTP_TIMEOUT`
 (120 s). Send smaller calls there, and after a timeout check with
 `qdrant_count_points` before re-sending.
 

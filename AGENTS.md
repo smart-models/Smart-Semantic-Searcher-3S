@@ -339,7 +339,10 @@ an exit code, so read its output rather than `$LASTEXITCODE`.
   profiles.
 - Model repositories are pinned to **immutable Hugging Face commit revisions**
   in `model_revisions.py`. Updating a model means bumping the pinned revision
-  and rerunning the CPU/GPU smoke tests — not chasing a moving `main`.
+  and rerunning the CPU/GPU smoke tests — not chasing a moving `main`. The
+  `mini` profile's model pin is `MINI_DENSE_REVISION` in
+  `middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py`; its smoke
+  is a CPU mini run (`up cpu mini`).
 - BASIC and safe ADVANCED profiles use one GPU lane. A measured ADVANCED
   profile may use more lanes so embedding can overlap reranking, while one
   reranker instance remains serialized. Peak VRAM depends on resident weights,
@@ -496,7 +499,7 @@ the change crosses a boundary:
 | Launcher, `.env.example`, Compose, port, volume, profile, or security | `py -m pytest scripts -q`, both CPU/GPU Compose config checks, and the relevant Docker validation. |
 | Frontend source or console behaviour | Rebuild the middleware image, run `npm run test:unit` and the intercepted Playwright specs, and run the destructive live suite only after reading its README. |
 | Any of the twelve [copied documents](#copied-documents) | Re-copy into `smart_qdrant_mcp/resources/docs/` in the same commit, then `py -m pytest smart-qdrant-mcp-server/tests/test_resources_docs.py -q`. |
-| Dependency pin or model revision | Rebuild the affected image, regenerate the matching lock from the verified image, run `py scripts\verify_dependencies.py` (network; audits the lock against OSV), and repeat both CPU and GPU smoke coverage where applicable. |
+| Dependency pin or model revision | Rebuild the affected image, regenerate the matching lock from the verified image, run `py scripts\verify_dependencies.py` (network; audits the lock against OSV), and repeat both CPU and GPU smoke coverage where applicable. The `mini` model pin is `MINI_DENSE_REVISION` in `middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py`; its smoke is a CPU mini run (`up cpu mini`). |
 
 Do not call the live embedder or Playwright suite an offline test. Live checks need
 an explicit running stack, real credentials, and (for Playwright) disposable
@@ -560,7 +563,10 @@ pass.
   `requirements/locks/*.txt` from the rebuilt, verified image
   (`python -m pip freeze --all`) and committing both files together. Updating a
   model means bumping its pinned revision in `model_revisions.py` and repeating
-  the CPU **and** GPU smoke tests.
+  the CPU **and** GPU smoke tests. The `mini` model is pinned by
+  `MINI_DENSE_REVISION` in
+  `middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py` instead,
+  and its smoke is a CPU mini run (`up cpu mini`).
 - **`EXPOSE_SMART_EMBEDDER_PORT=false` is the correct deployment posture.** The
   published embedder port is the only route that reaches it without the
   middleware's bearer auth, rate limiting and rerank truncation.

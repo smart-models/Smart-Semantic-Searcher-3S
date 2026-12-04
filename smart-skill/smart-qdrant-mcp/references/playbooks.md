@@ -112,7 +112,7 @@ it deletes by string equality on `source_id` alone — so it needs an explicit
 finished anyway. `qdrant_count_points` first; re-sending is safe because point
 ids are `UUID5(source_id:chunk_id)`. Under the CPU-only `mini` profile
 embedding is slow (indicatively about 0.3 chunks/s for ~500-token chunks), so
-keep each call to a few dozen chunks there.
+keep each call to about 20 chunks there.
 
 ## 3. Search returns nothing or nonsense
 
