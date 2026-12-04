@@ -121,6 +121,36 @@ async def test_streaming_body_has_no_new_deadline_after_headers(exempt):
     assert app.state.runtime.stats.total_requests == 1
 
 
+@pytest.mark.parametrize(
+    ("method", "suffix", "expected_status"),
+    [
+        ("POST", "reindex/preflight", 200),
+        ("POST", "reindex", 200),
+        ("GET", "reindex", 504),
+        ("POST", "reindex/resume", 504),
+    ],
+)
+async def test_only_full_collection_reindex_scans_can_outlast_deadline(
+    method, suffix, expected_status
+):
+    owner = _app(request_timeout=0.03)
+    app = FastAPI()
+    app.state.settings = owner.state.settings
+    app.state.runtime = owner.state.runtime
+    app.add_middleware(TimeoutMetricsMiddleware)
+
+    @app.api_route("/collections/{collection_name}/" + suffix, methods=[method])
+    async def slow_operation():
+        await asyncio.sleep(0.08)
+        return {"ok": True}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.request(method, f"/collections/source-basic/{suffix}")
+    assert response.status_code == expected_status, response.text
+
+
 async def test_client_cancellation_does_not_leave_a_handler_or_lease():
     app = _app()
     entered = asyncio.Event()

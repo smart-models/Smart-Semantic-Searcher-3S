@@ -242,7 +242,11 @@ The PATCH/PUT body is partial, but at least one of `dense_on_disk`,
 required. Qdrant applies these changes online, but they can be expensive on
 large collections.
 
-Reindex preflight is read-only. Starting a job requires `confirm_collection` to
+Reindex preflight is read-only. It scrolls the complete source collection
+and tests one eligible text with the target embedder. A confirmed start
+repeats the scan. Both POST requests are exempt from
+`MIDDLEWARE_REQUEST_TIMEOUT`; individual Qdrant calls keep their own timeout.
+Starting a job requires `confirm_collection` to
 equal the path collection name exactly. Pause and cancel take effect at durable
 batch boundaries; resume continues from the last committed offset. If all batches
 were committed before finalization failed, resume retries verification and cutover

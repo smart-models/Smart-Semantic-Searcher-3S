@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 import time
 
 from fastapi import Request
@@ -14,6 +15,8 @@ logger = logging.getLogger(__name__)
 # Reads are not operations: logging them would bury the operation lines under
 # console polling and health probes.
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# Preflight and confirmed start both scan every source point before replying.
+_REINDEX_SCAN_PATH = re.compile(r"/collections/[^/]+/reindex(?:/preflight)?")
 
 requests_total = Counter(
     "qdrant_manager_requests_total",
@@ -126,7 +129,10 @@ class TimeoutMetricsMiddleware:
             await send(message)
 
         try:
-            if request.url.path in settings.timeout_exempt_paths:
+            path = scope["path"]
+            if request.url.path in settings.timeout_exempt_paths or (
+                request.method == "POST" and _REINDEX_SCAN_PATH.fullmatch(path)
+            ):
                 await self.app(scope, receive, observed_send)
                 return
             handler = asyncio.create_task(self.app(scope, receive, observed_send))
