@@ -194,7 +194,7 @@ route the tool can call.
 
 | Tool | Endpoints | What it does |
 |---|---|---|
-| `qdrant_search` | `POST /query/search` | Hybrid dense+sparse search with fusion (RRF/DBSF) and optional cross-encoder reranking. |
+| `qdrant_search` | `POST /query/search` | Hybrid dense+sparse search with fusion (RRF/DBSF) and optional cross-encoder reranking (none under the `mini` profile). |
 
 #### Collections (`tools/collections.py`)
 
@@ -309,9 +309,9 @@ that same document here, so a client with no checkout can follow them.
 | `docs://guide/getting-started` | The app's end-user guide to a first run: `.env`, connecting Qdrant, `up auto`, first search. |
 | `docs://guide/cli` | The app's end-user guide to the stack launchers: entry points, CPU/GPU choice, logs, applying settings. |
 | `docs://guide/environment` | The app's end-user reference for `.env`, parameter by parameter. |
-| `docs://guide/architecture` | The app's end-user tour of the whole local stack and its model profiles. |
+| `docs://guide/architecture` | The app's end-user tour of the whole local stack and its three model profiles. |
 | `docs://guide/hybrid-search-rerank` | The app's plain-English walkthrough of hybrid search and reranking for end users. |
-| `docs://guide/embedding-models` | The app's end-user guide to the two model profiles: each model's role, source, license, the ColBERT decision and the embedding contract. |
+| `docs://guide/embedding-models` | The app's end-user guide to the three model profiles: each model's role, source, license, the ColBERT decision and the embedding contract. |
 | `docs://reference/middleware-api` | `../middleware-qdrant-manager/README.md` — the REST API this server proxies. |
 | `docs://reference/launcher-scripts` | `../scripts/README.md` — the `stack.ps1`/`stack.sh` launchers and their reference. |
 | `docs://reference/smart-embedder` | `../server-embedder-reranker/README.md` — the embedding and reranking service. |
@@ -528,7 +528,9 @@ qdrant_search {
 }
 ```
 Embeds the query, runs dense+sparse retrieval, fuses with RRF, reranks the top
-candidates (default `rerank=true`), and returns up to 5 ranked hits.
+candidates (default `rerank=true`), and returns up to 5 ranked hits. The
+CPU-only `mini` profile has no reranker: there `rerank` defaults to false,
+and `rerank=true` is refused with 422 `rerank_unavailable`.
 
 **Filtered search:**
 ```json

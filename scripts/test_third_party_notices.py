@@ -22,6 +22,7 @@ GUIDE_ROOT = REPOSITORY_ROOT / "guide"
 CONSOLE_FONTS = REPOSITORY_ROOT / "middleware-qdrant-manager/frontend/dist/assets/fonts"
 SERVING_TARGETS = (
     "middleware",
+    "middleware-mini",
     "smart-qdrant-mcp",
     "smart-embedder-cpu",
     "smart-embedder-gpu",
@@ -167,6 +168,17 @@ def test_serving_image_carries_the_licence_files(target):
     body = dockerfile_stage(target)
     assert {"LICENSE", "NOTICE", "LICENSES/"} <= copy_sources(body)
     assert 'org.opencontainers.image.licenses="AGPL-3.0-only"' in body
+
+
+def test_notice_names_the_mini_profile_model_and_its_pin():
+    """The mini model is pinned in the middleware, not in model_revisions.py."""
+    profile = read("middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py")
+    repository = re.search(r'^MINI_DENSE_REPOSITORY = "([^"]+)"', profile, re.M)
+    assert repository is not None
+    notice = " ".join(read("NOTICE").split())
+    assert repository.group(1) in notice
+    assert "an ONNX export of Qwen/Qwen3-Embedding-0.6B under the Apache" in notice
+    assert "middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py" in notice
 
 
 @pytest.mark.parametrize(

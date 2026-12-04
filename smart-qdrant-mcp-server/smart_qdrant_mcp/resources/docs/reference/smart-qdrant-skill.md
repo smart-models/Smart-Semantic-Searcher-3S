@@ -46,13 +46,18 @@ wrong — prefer them over improvising a sequence.
 (RRF by default), then — by default — re-scores the fused head with a
 cross-encoder reranker. Dense finds paraphrases and synonyms; sparse finds
 rare identifiers and literal strings dense would smooth away. ColBERT /
-multivector search exists in neither profile here — it is turned off at the
+multivector search exists in no profile here — it is turned off at the
 embedding call by design, so "hybrid" always means dense + sparse + fusion +
-optional rerank. Theory and tuning: `docs://concepts/hybrid-search` and
+optional rerank. The CPU-only `mini` profile has **no reranker**: its sparse
+side is BM25 computed by Qdrant, `rerank` defaults to false, and
+`rerank=true` is refused with 422 `rerank_unavailable` — resend without it.
+`qdrant_check_health` names the profile (`basic`, `advanced` or `mini`).
+Theory and tuning: `docs://concepts/hybrid-search` and
 `docs://concepts/fusion-and-rerank`.
 
 Shipped defaults (`.env.example`, all reconfigurable): `limit=10` (max 50),
-`candidate_limit=50` (max 200), `fusion=rrf`, `rerank=true`,
+`candidate_limit=50` (max 200), `fusion=rrf`, `rerank=true` (false under
+`mini`),
 `rerank_top_k=20`, rerank input truncated at 1000 chars per hit,
 `rescore=true`, `oversampling=2.0` (both no-ops unless the collection is
 quantized). Every knob and when to touch it: `reference.md` § Search.
@@ -140,9 +145,10 @@ normalised. A mismatch makes **zero HTTP calls**; nothing happened.
 `quantization`, `sparse_idf`, `sparse_on_disk`), `on_disk_payload`, and nothing
 else about the shape. Vector dimension, distance metric and vector names have
 **no parameter at all** — they follow the running embedding profile (dense
-dimension 1024 under both `basic` and `advanced`). A request for a different
-dimension is answered by saying so, not by calling the tool and surfacing a
-validation error.
+dimension 1024 under every profile). Under `mini`, `sparse_idf` must be true:
+Qdrant's BM25 needs it, and false is refused with 422 `sparse_idf_required`.
+A request for a different dimension is answered by saying so, not by calling
+the tool and surfacing a validation error.
 
 Same shape of answer for `qdrant_export_collection`: it exports the whole
 collection, with no filter parameter and no vector parameter, by design. A

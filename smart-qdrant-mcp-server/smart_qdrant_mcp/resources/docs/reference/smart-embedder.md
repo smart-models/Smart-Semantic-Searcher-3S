@@ -48,7 +48,10 @@ after retrieval.
     dense, `omai-research/milco-650m` learned-sparse, and
     [Qwen3-Reranker-0.6B](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B)
     reranking. **ColBERT is not loaded in this profile.**
-- The only component in this stack that runs a model.
+- The only component in this stack that runs a model, except under the
+  stack's third, CPU-only `mini` profile, which runs without this service:
+  the middleware embeds in-process there, with no reranker — see
+  [its README](../middleware-qdrant-manager/README.md#under-the-mini-profile).
 
 **What it is not:**
 

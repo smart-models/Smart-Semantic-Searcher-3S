@@ -295,15 +295,15 @@ in `.env` and `up cpu`; the command-line word beats `.env` as usual, so `.env`
 
 | Under `mini` | What the launchers do |
 |---|---|
-| Compose files and profiles | Every command adds `compose.mini.yml` to `compose.yml` and enables the `mini` profile (plus `qdrant` under `QDRANT_BUNDLED=true`) instead of `cpu` or `gpu`. The overlay switches the middleware to its `middleware-mini` image and in-process backend; its preparation container `middleware-init-mini` downloads the pinned model into the `middleware-mini-model` volume once and exits. |
+| Compose files and profiles | The planned commands (`up`, `build`, `config`, `pull`, `restart`) add `compose.mini.yml` to `compose.yml` and enable the `mini` profile (plus `qdrant` under `QDRANT_BUNDLED=true`) instead of `cpu` or `gpu`. The overlay switches the middleware to its `middleware-mini` image and in-process backend; its preparation container `middleware-init-mini` downloads the pinned model into the `middleware-mini-model` volume once and exits. The recovery commands never add the overlay: `down`, and `logs` or `status` without a hardware word, enable the `mini` profile unconditionally, as they do `qdrant`. `verify` and `urls` add neither: `urls` runs no Compose, and the hardening check in `verify` resolves every shape itself, the mini one included. |
 | `up` | Builds, removes `smart-embedder-cpu`, `smart-embedder-gpu`, `smart-embedder-init-cpu` and `smart-embedder-init-gpu` (left over from a standard run) and an unused bundled Qdrant as usual, then starts the stack. There is no calibration step. |
 | `restart` | Restarts the bundled Qdrant if there is one, the middleware, and `smart-qdrant-mcp` unless `MCP_SERVER_ENABLED=false`. Never a `smart-embedder-*` service. |
 | `urls` and the end of `up` | No Smart Embedder line. |
 | `verify` | The Smart Embedder's ACL joins no check. Values left in `SMART_EMBEDDER_API_TOKENS` or `SMART_EMBEDDER_CLIENT_TOKEN` earn the warning `SMART_EMBEDDER_* tokens are ignored under the mini profile`, which never quotes them. |
-| `gpu` hardware, or a GPU selector (`--gpu-device` / `-GpuDevice`) | Refused: `The mini profile runs on cpu only; use 'up cpu mini'.` `STACK_PROFILE=gpu` in `.env` is refused the same way, so set `cpu` there or name it on the command line. A persistent `STACK_GPU_DEVICE` is ignored, as under `cpu`. |
+| `gpu` hardware, or a GPU selector (`--gpu-device` / `-GpuDevice`) | Refused: `The mini profile runs on cpu only; use 'up cpu mini'.` `STACK_PROFILE=gpu` in `.env` is refused the same way, so set `cpu` there or name it on the command line. `verify` and `urls` take no hardware word, so for them only the `.env` fix works: set `STACK_PROFILE=cpu`. A persistent `STACK_GPU_DEVICE` is ignored, as under `cpu`. |
 | `auto` hardware | `up auto mini` resolves to `cpu` and says `auto resolved to cpu for the mini profile`. The NVIDIA query still runs; its result is not used. |
 | `EMBEDDER_ONLY=true` (`--embedder-only` / `-EmbedderOnly`) | Refused: `EMBEDDER_ONLY=true has no embedder to keep under the mini profile.` |
-| A forced calibration (`--force-autotune` / `-ForceAutotune`) | Refused: there is no Smart Embedder to prepare. |
+| A forced calibration (`--force-autotune` / `-ForceAutotune`) | Refused: `--force-autotune has no Smart Embedder to prepare under the mini profile.` |
 | `EXPOSE_SMART_EMBEDDER_PORT` (`--private-embedder` / `-PrivateEmbedder`) | Ignored, without a warning: there is no Smart Embedder to publish, so `compose.embedder-private.yml` is never added. |
 
 Going back to `basic` or `advanced` needs nothing special: `up cpu basic` (or
@@ -688,12 +688,19 @@ also refuses that key when it equals one of the three services' tokens.
 **`The mini profile runs on cpu only; use 'up cpu mini'.`** The `mini` model
 profile was combined with `gpu` hardware or a GPU selector — on the command
 line, or through `STACK_PROFILE=gpu` in `.env`. Use `up cpu mini`, or set
-`STACK_PROFILE=cpu`. The sibling refusal `EMBEDDER_ONLY=true has no embedder to
+`STACK_PROFILE=cpu`; `verify` and `urls` take no hardware word, so for them
+only the `.env` fix works. The sibling refusal `EMBEDDER_ONLY=true has no embedder to
 keep under the mini profile.` means the same `.env` also asks for an
 embedder-only stack: set `EMBEDDER_ONLY=false`, or pick `basic` or `advanced`.
 The warning `SMART_EMBEDDER_* tokens are ignored under the mini profile` is not
 a failure: `verify` passes, and the Smart Embedder tokens can stay for the day
 you switch back.
+
+**`--force-autotune has no Smart Embedder to prepare under the mini profile.`**
+A forced calibration (`--force-autotune` / `-ForceAutotune`, the same message
+on both launchers) prepares the Smart Embedder, and a `mini` stack runs none:
+its in-process model needs no calibration. Drop the flag. To recalibrate a
+standard stack, name its model: `up cpu basic --force-autotune`.
 
 **Frontend flags require the middleware.** Remove the explicit frontend flag for
 an embedder-only stack, or use `--full` / `-Full` to start the middleware.

@@ -37,10 +37,13 @@ Client ────────────────────────�
                                                                                                 → Qdrant (external, or bundled: QDRANT_BUNDLED) [store/search]
 ```
 
+Under the CPU-only `mini` model profile no Smart Embedder runs: the middleware
+embeds in-process and Qdrant computes the sparse BM25 vector itself.
+
 | Path | What it is |
 |---|---|
 | `middleware-qdrant-manager/` | The API clients talk to. Owns collections, ingest, hybrid search, point CRUD, vector reindex, auth, rate limiting. Code in `qdrant_middleware/`, tests in `tests/`, static console in `frontend/`. |
-| `server-embedder-reranker/` | "Smart Embedder": self-hosted embedding + reranking server with two fixed model profiles (`basic` = BGE-M3 family, `advanced` = Qwen/MILCO). No cloud dependency. |
+| `server-embedder-reranker/` | "Smart Embedder": self-hosted embedding + reranking server with two fixed model profiles (`basic` = BGE-M3 family, `advanced` = Qwen/MILCO). No cloud dependency. Not run at all under the stack's third, middleware-only `mini` profile. |
 | `smart-qdrant-mcp-server/` | **Optional** MCP server exposing the middleware's REST API as 28 tools plus documentation/live-state resources and workflow prompts. The stack functions without it (`MCP_SERVER_ENABLED=false`; `EMBEDDER_ONLY=true` removes it too). |
 | `smart-skill/` | Client-side agent skill for the MCP server. Prompt-side documentation only — no runtime role; the stack runs identically without it. MIT-licensed (`smart-qdrant-mcp/LICENSE.txt`), unlike the rest of the repository. |
 | `guide/` | Six standalone HTML field guides — `getting-started`, `cli`, `environment`, `architecture`, `hybrid-search-rerank`, `embedding-models` — plus their README and `FONT-LICENSES.txt`. Each page embeds its own CSS, classic JS, WOFF2 fonts and font notices, so it opens over `file://` with no server, build step or network. **Copied verbatim into the MCP server — see [Copied documents](#copied-documents).** |
@@ -48,9 +51,10 @@ Client ────────────────────────�
 | `stack.ps1` / `stack.sh` | **At the repository root.** The only supported way to build/start/stop the stack. |
 | `requirements/` | Human-maintained direct pins (`middleware.txt`, `embedder-cpu.txt`, `embedder-gpu.txt`, `embedder-base.txt`, `shared.txt`, `mcp.txt`, `dev.txt`, `ci.txt`), the `security-constraints.txt` floor applied over them, and `locks/` transitive constraints applied only inside Docker builds. [`requirements/README.md`](requirements/README.md) is its reference. |
 | `.github/` | Three workflows, `dependabot.yml`, the pull request template and the operator release checklist, documented in [`.github/AGENTS.md`](.github/AGENTS.md): `workflows/ci.yml` (every push to `main` and every PR), `workflows/dependency-audit.yml` (weekly OSV/SBOM cron that opens, updates and closes one deduplicated issue), `workflows/release-check.yml` (manual release checks and evidence), and `RELEASE_CHECKLIST.md`. Add a job to `ci.yml` when you add a suite. |
-| `compose.yml` / `Dockerfile` | Multi-target build (`middleware`, `smart-qdrant-mcp`, `smart-embedder-cpu`, `smart-embedder-gpu`, plus non-network-facing `*-init-*` prep containers per hardware profile). `compose.yml` also defines the optional `qdrant` profile (`qdrant-init`, `qdrant`, image `qdrant/qdrant:v1.20.0`), started only under `QDRANT_BUNDLED=true`. |
+| `compose.yml` / `Dockerfile` | Multi-target build (`middleware`, `middleware-mini`, `smart-qdrant-mcp`, `smart-embedder-cpu`, `smart-embedder-gpu`, plus non-network-facing `*-init-*` prep containers per hardware profile). `compose.yml` also defines the optional `qdrant` profile (`qdrant-init`, `qdrant`, image `qdrant/qdrant:v1.20.0`), started only under `QDRANT_BUNDLED=true`, and the `mini` profile's one-shot `middleware-init-mini`, which downloads the pinned model into the `middleware-mini-model` volume. |
 | `compose.embedder-private.yml` | One-purpose overlay the launchers add when `EXPOSE_SMART_EMBEDDER_PORT=false`; withdraws the host port publish with `ports: !reset []` (a plain `ports: []` would concatenate, not replace). |
 | `compose.gpu-device.yml` | Single physical GPU overlay; both GPU init and serving reservations use the UUID resolved by the launcher planner. |
+| `compose.mini.yml` | Overlay the launchers add, with `--profile mini`, under the CPU-only `mini` model profile: the middleware switches to the `middleware-mini` image and `EMBEDDING_BACKEND=inprocess`, mounts `middleware-mini-model` read-only and waits for `middleware-init-mini`. No Smart Embedder container runs; it adds no published port. |
 | `docs/` | **Gitignored working material** — at the root and under `middleware-qdrant-manager/` and `server-embedder-reranker/`. Untracked specs and agent notes live there; never `git add -f` them, and do not assume the directory exists. `smart-qdrant-mcp-server/docs/` is the one exception: it is **versioned** (`ingest-patterns.md`), as is `smart_qdrant_mcp/resources/docs/`. Both must be maintained when their behaviour changes. |
 | `smart-qdrant-mcp-server/evals/` | Evaluation corpus, `seed_evals.py` and the eval definition `smart_qdrant_mcp_eval.xml`, run against a **live** MCP server. `evals/harness/` is vendored third-party code — excluded from lint and deliberately not reformatted; read [`evals/harness/README.md`](smart-qdrant-mcp-server/evals/harness/README.md) before editing anything there. |
 
@@ -212,6 +216,7 @@ Pop-Location
 docker build --check .
 docker compose --env-file .env.example --profile cpu config --quiet
 docker compose --env-file .env.example --profile gpu config --quiet
+docker compose --env-file .env.example -f compose.yml -f compose.mini.yml --profile mini config --quiet
 py scripts\verify_compose_security.py --env-file .env.example
 Select-String -Path .env.example -Pattern '^[A-Z][A-Z0-9_]*=' | ForEach-Object { $_.Line } | py scripts\verify_token_config.py
 ```
@@ -282,8 +287,8 @@ an exit code, so read its output rather than `$LASTEXITCODE`.
 - Point IDs are deterministic — `UUID5(source_id:chunk_id)` — so re-ingesting a
   source overwrites rather than duplicates. Ingest/upsert always finishes
   embedding before the first write.
-- Collections carry an embedding-contract fingerprint for the active Smart
-  Embedder profile. A profile switch must report existing collections as
+- Collections carry an embedding-contract fingerprint for the active
+  embedding profile. A profile switch must report existing collections as
   incompatible rather than mixing vector spaces silently. The payload fields
   `text` and `source_id` are service-owned and cannot be cleared.
 - A background health probe polls Qdrant + Smart Embedder every
@@ -295,6 +300,12 @@ an exit code, so read its output rather than `$LASTEXITCODE`.
   invalidate it.
 - File-based ingest is sandboxed to `middleware-qdrant-manager/data/`; paths
   escaping it are rejected with HTTP 400.
+- Under the `mini` profile (`EMBEDDING_BACKEND=inprocess`, set only by
+  `compose.mini.yml`) the middleware embeds in-process: `inprocess/` runs a
+  pinned FastEmbed ONNX dense model on CPU and hands the sparse side to
+  Qdrant as server-side BM25 (Qdrant 1.15.2+). It has no reranker, stamps its
+  own `mini` contract, and `fastembed` exists only in the `middleware-mini`
+  image. Its rules live in the middleware README's "Under the mini profile".
 - The static console (`frontend/dist/`) is served in-process when
   `EXPOSE_FRONTEND=true`. It is **baked into the image** — rebuild and restart
   the middleware before testing console changes, or you test stale assets.
@@ -389,14 +400,20 @@ an exit code, so read its output rather than `$LASTEXITCODE`.
   (enables the `qdrant` Compose profile and exports
   `QDRANT_URL=http://qdrant:6333`; refused without `QDRANT_API_KEY`, and
   `EMBEDDER_ONLY` wins over it). The recovery commands enable the `qdrant`
-  profile unconditionally, so `down` stops a bundled Qdrant without reading
-  `.env`.
+  and `mini` profiles unconditionally, so `down` stops a bundled Qdrant and
+  removes `middleware-init-mini` without reading `.env`.
+  The model profile `mini` (CLI word or `SMART_EMBEDDER_PROFILE=mini`) is a
+  launcher choice too: the planned commands add `compose.mini.yml` and the
+  `mini` Compose profile instead of `cpu`/`gpu`. It is CPU only, ignores
+  `EXPOSE_SMART_EMBEDDER_PORT`, and refuses `gpu`, `EMBEDDER_ONLY=true` and
+  `--force-autotune` — see `scripts/README.md`, "The mini profile".
   The optional `STACK_GPU_DEVICE` selector is also launcher-owned. Automatic
   startup and selected-GPU paths use a shared host probe; the pure planner
   resolves one UUID and applies `compose.gpu-device.yml` to init and serving.
   `scripts/verify_compose_security.py` validates both published-port shapes
   for CPU, all-GPU and selected-GPU deployments plus the bundled-Qdrant shape
-  per hardware profile: all eight must pass.
+  per hardware profile, and the `mini` profile with and without the bundled
+  Qdrant: all ten must pass.
 - Settings that must not be operator-tunable are **module constants** in
   `core/config.py`, never `Settings` fields — pydantic-settings populates any
   field lacking an explicit alias from the environment under its upper-cased

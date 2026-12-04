@@ -32,6 +32,15 @@ identifiers, jargon, and literal strings. It is correspondingly poor at
 synonyms — a sparse vector for "rotate" will not match "replace" unless both
 words are literally present somewhere in the indexed text.
 
+Who computes the sparse vector depends on the profile. Under `basic` and
+`advanced` the Smart Embedder produces it from a model (BGE-M3's lexical
+weights, or MILCO's learned-sparse output). Under the CPU-only `mini`
+profile it is plain BM25, computed by Qdrant itself (`qdrant/bm25`) from the
+full chunk text, with the IDF modifier always on. Its options are fixed:
+word tokenizer, no stemming, no stop words, ASCII folding. That keeps
+digits and makes it language-neutral, but without stemming "rotate" does
+not match "rotating" either. It needs Qdrant 1.15.2 or later.
+
 ## Worked example
 
 Searching for `MIDDLEWARE_API_TOKENS`: dense retrieval alone tends to drift
@@ -52,11 +61,12 @@ passage into one vector, it keeps one vector per token and scores a query
 against a document by comparing token-to-token, which can catch fine-grained
 word-order and phrase interactions that a single pooled vector cannot. It
 exists only under `basic` — the `advanced` profile's Qwen3/MILCO combination
-has no ColBERT output at all. This stack's own ingest and query pipeline,
-however, requests dense and sparse only and explicitly turns ColBERT off at
-the embedding call — so even under `basic`, no ColBERT vectors are stored in
-Qdrant or used during `qdrant_search`. Hybrid search here means dense +
-sparse fusion, optionally reranked, in both profiles equally.
+and the `mini` profile have no ColBERT output at all. This stack's own ingest
+and query pipeline, however, requests dense and sparse only and explicitly
+turns ColBERT off at the embedding call — so even under `basic`, no ColBERT
+vectors are stored in Qdrant or used during `qdrant_search`. Hybrid search here means dense +
+sparse fusion in every profile, optionally reranked under `basic` and
+`advanced` (`mini` has no reranker).
 
 ## Related tools
 

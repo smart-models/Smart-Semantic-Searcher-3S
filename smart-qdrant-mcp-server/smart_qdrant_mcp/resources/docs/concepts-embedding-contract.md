@@ -4,10 +4,11 @@ Every vector stored in Qdrant by this stack was produced by a specific,
 fixed embedding profile. This document explains what that means, what
 happens when a collection meets the wrong profile, and how to fix it.
 
-## Exactly two profiles, chosen once
+## Exactly three profiles, chosen once
 
-The Smart Embedder process starts in exactly one of two fixed profiles,
-selected once when the process starts and never switched at runtime:
+The stack starts in exactly one of three fixed profiles, selected once when
+it starts and never switched at runtime. Two run in the Smart Embedder
+service:
 
 - **`basic`**: `BAAI/bge-m3` for dense and sparse vectors, plus the
   `BAAI/bge-reranker-v2-m3` cross-encoder reranker. (BGE-M3 also produces a
@@ -17,6 +18,15 @@ selected once when the process starts and never switched at runtime:
   `omai-research/milco-650m` (MILCO) for learned-sparse vectors, and the
   `Qwen/Qwen3-Reranker-0.6B` cross-encoder reranker. No ColBERT output
   exists in this profile at all.
+
+The third runs inside the middleware itself, CPU only, with no Smart
+Embedder container:
+
+- **`mini`**: `Qwen/Qwen3-Embedding-0.6B` (fp32 ONNX) for dense vectors,
+  reading only the first 1024 tokens of each chunk, and BM25 for the sparse
+  side, computed by Qdrant from the full text. No reranker and no ColBERT.
+  The dense model shares its name with `advanced`'s, but the contract is a
+  different one: the profile, the runtime and the sparse encoding differ.
 
 ## Why this is a contract, not a tuning knob
 
@@ -49,9 +59,9 @@ profile as-is.
 ## The two fixes
 
 1. **Switch the embedder profile back.** If the collection was built under
-   `basic` and the embedder is currently running `advanced` (or vice
-   versa), restarting Smart Embedder under the original profile makes the
-   collection compatible again with no data touched.
+   `basic` and the embedder is currently running `advanced` (or any other
+   pair of the three), restarting the stack under the original profile makes
+   the collection compatible again with no data touched.
 2. **Reindex the collection.** Run `qdrant_reindex_preflight` to check
    readiness, then `qdrant_start_reindex` (see `docs://workflows/reindex`)
    to regenerate every point's vectors under the profile now running,

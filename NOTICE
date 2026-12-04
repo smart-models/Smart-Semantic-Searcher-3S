@@ -88,6 +88,12 @@ redistributed here, and keep their own licences:
   head derives from naver/splade-v3, licensed CC BY-NC-SA 4.0 for
   non-commercial use: see the License section of
   server-embedder-reranker/README.md.
+- The mini profile's dense model, Qdrant/Qwen3-Embedding-0.6B-onnx, an ONNX
+  export of Qwen/Qwen3-Embedding-0.6B under the Apache License 2.0, at the
+  revision pinned in
+  middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py. The
+  middleware-init-mini container downloads it at runtime, only when the
+  mini profile is selected.
 - The Qdrant image (qdrant/qdrant, Apache License 2.0), started only when
   QDRANT_BUNDLED=true.
 - Python packages listed under requirements/, and the base images named in

@@ -110,7 +110,9 @@ it deletes by string equality on `source_id` alone — so it needs an explicit
 
 **If an ingest times out** (120 s `MCP_HTTP_TIMEOUT`), the middleware may have
 finished anyway. `qdrant_count_points` first; re-sending is safe because point
-ids are `UUID5(source_id:chunk_id)`.
+ids are `UUID5(source_id:chunk_id)`. Under the CPU-only `mini` profile
+embedding is slow (indicatively about 0.3 chunks/s for ~500-token chunks), so
+keep each call to a few dozen chunks there.
 
 ## 3. Search returns nothing or nonsense
 
@@ -126,7 +128,8 @@ Prefer `qdrant_diagnose_search_quality`. Its order:
 4. Re-run with a higher `candidate_limit`; then, since `rerank` is already on
    by default, narrow it — a small `rerank_top_k` — or set `rerank=false` once
    to see what the reranker is actually contributing. Report which change moved
-   the needle.
+   the needle. Under `mini` there is no reranker (`reranked` is false): try
+   `rrf_weights` instead.
 5. Filter involved? `qdrant_list_payload_indexes` (is the key indexed?) and
    `qdrant_facet_points` (do the values you filter on exist?).
 6. `qdrant_scroll_points` with the same filter — does the content exist but rank
@@ -138,7 +141,9 @@ Tuning cheatsheet (full recipes: playbook 6): rare identifier →
 `candidate_limit=200`, `rerank=true`. Precision-first → `rerank=true`,
 `rerank_top_k=10`, a `score_threshold` calibrated from observed `json`
 scores. Paging → fixed `limit`, increasing `offset`, identical query and
-filters — until the candidate ceiling 422s (playbook 6, recipe E).
+filters — until the candidate ceiling 422s (playbook 6, recipe E). Under
+`mini`, drop every `rerank*` setting: `rerank=true` is refused with
+`rerank_unavailable`.
 
 ## 4. Reindex safely
 
@@ -189,6 +194,13 @@ repeated on every subsequent call. Theory: `docs://concepts/fusion-and-rerank`.
 
 Baseline first: `qdrant_search` with just `query` (and `limit` +
 `with_payload`). Then escalate by symptom:
+
+Under the CPU-only `mini` profile (`qdrant_check_health` names it) there is
+no reranker: leave `rerank`, `rerank_top_k` and `rerank_normalize` out of
+A–C, since `rerank=true` is refused with 422 `rerank_unavailable`. Recall
+still lives in `candidate_limit`; for precision only fusion is left, so B's
+`rrf_weights` step comes first. Its sparse leg is BM25 without stemming:
+search for the exact word form.
 
 - **A. Natural-language QA feels shallow** → `candidate_limit=100`,
   `rerank=true`, `rerank_top_k=25`. Recall lives in `candidate_limit`;
@@ -337,7 +349,9 @@ Keyed by the text the tool returns; the full table is `docs://troubleshooting`.
 | `Error: invalid request — '<key>' has no payload index that can serve this filter (it needs type <types>): ...` | Strict mode refused the filter. `qdrant_list_payload_indexes`: no index on `<key>` → `qdrant_create_payload_index` with one of `<types>`, then resend; indexed with another type → the filter's value type is wrong, fix the filter. |
 | `Error: reindex state conflict — ...` | The job cannot take that control action in its current state (e.g. `pause` after it completed). `qdrant_get_reindex_status`, then choose again. |
 | `Error: not found — ...` | `qdrant_list_collections` / `qdrant_read_points` to see what exists. |
-| `Error: embedding contract mismatch — ...` | `qdrant_verify_collection`. Two fixes only: restart Smart Embedder under the original profile, or reindex (playbook 4). |
+| `Error: invalid request (rerank_unavailable) — ...` | The `mini` profile has no reranker. Resend without `rerank`. |
+| `Error: invalid request (sparse_idf_required) — ...` | Under `mini`, Qdrant's BM25 needs the IDF modifier. Resend with `sparse_idf=true`. |
+| `Error: embedding contract mismatch — ...` | `qdrant_verify_collection`. Two fixes only: restart the stack under the original profile, or reindex (playbook 4). |
 | `Error: blocked by an active reindex job — ...` | `qdrant_get_reindex_status`, then wait for the job to finish. A paused job blocks too; only completion or a user-approved `cancel` (which abandons its progress) lifts the block — never cancel just to get past it. |
 | `Error: conflict — ...` | `qdrant_get_collection` to inspect actual state. |
 | `Request body too large` (bare, no `Error:` prefix, no `is_error`) | Transport's 4 MiB cap, before any tool ran. Split the call or stage a file. |
@@ -347,7 +361,7 @@ Keyed by the text the tool returns; the full table is `docs://troubleshooting`.
 | `Error: inference capacity remained occupied after retries.` | Wait for active work to drain or reduce concurrency. |
 | `Error: export capacity is occupied.` | Retry after the active export ends. |
 | `Error: rate limited by the middleware.` | Wait, reduce concurrency, retry. |
-| `Error: a dependency is not ready (Qdrant or the embedder).` | `qdrant_check_health` to see which. |
+| `Error: a dependency is not ready (Qdrant or the embedder).` | `qdrant_check_health` to see which. Under `mini` its `Embedder detail` says why: `loading` → wait and retry; a load error or a Qdrant older than 1.15.2 → report it to the operator. |
 | `Error: the middleware did not respond (transient network failure)...` | A read was already retried (up to 3 attempts, `MCP_RETRY_ATTEMPTS`); a write was sent once, never retried. Retry a read. For a write, check first (`qdrant_count_points`, `qdrant_read_points`) — ingest and upsert are idempotent, so re-sending the same chunks is safe. If it persists, `qdrant_check_health`. |
 | `Error: the middleware failed with status 502 — Qdrant error: ...` (from `qdrant_export_collection`) | A page of the walk failed mid-export. Nothing was written — there is no such thing as a partial export file. `qdrant_check_health` first, then retry the whole call. |
 | `Error: the MCP server is not authorized against the middleware.` | Server config problem (`MIDDLEWARE_CLIENT_TOKEN`). Report it; retrying cannot fix it. |

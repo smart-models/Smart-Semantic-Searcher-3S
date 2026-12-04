@@ -58,6 +58,13 @@ scored document needs its own forward pass; `rerank_top_k` bounds that cost
 by capping how many fused hits are handed to the reranker at all.
 `rerank_normalize` rescales reranker scores to 0–1 before final sorting.
 
+The CPU-only `mini` profile has no reranker. There a search returns the
+fused order as is, `rerank` defaults to false, and an explicit
+`rerank=true` is refused with 422 `rerank_unavailable` rather than silently
+ignored; `rerank_top_k` and `rerank_normalize` change nothing. Precision
+then rests on fusion alone, so `candidate_limit` and `rrf_weights` are the
+levers left. `qdrant_check_health` reports `rerank_available: false` there.
+
 `score_threshold` is applied to the **fused** score, before reranking runs —
 a candidate that does not clear the fused threshold is dropped before the
 reranker ever sees it, even if the reranker might have scored it well. This

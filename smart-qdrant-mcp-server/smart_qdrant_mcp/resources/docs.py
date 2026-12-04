@@ -33,7 +33,8 @@ DOC_RESOURCES: dict[str, tuple[str, str, str]] = {
         "Fusion and reranking",
         "Explains how dense and sparse rankings are fused into one via RRF "
         "(the default) or DBSF, what candidate_limit trades off, and what "
-        "the cross-encoder reranker adds for its extra cost.",
+        "the cross-encoder reranker, absent under the mini profile, adds for "
+        "its extra cost.",
     ),
     "docs://concepts/qdrant-data-model": (
         "concepts-qdrant-data-model.md",
@@ -45,9 +46,9 @@ DOC_RESOURCES: dict[str, tuple[str, str, str]] = {
     "docs://concepts/embedding-contract": (
         "concepts-embedding-contract.md",
         "The embedding contract",
-        "Explains the fixed basic and advanced embedding profiles, why a "
-        "collection stamped by one profile rejects the other with HTTP 409, "
-        "and the only two fixes: switch the profile back or reindex.",
+        "Explains the three fixed embedding profiles (basic, advanced and "
+        "mini), why a collection stamped by one profile rejects another with "
+        "HTTP 409, and the only two fixes: switch the profile back or reindex.",
     ),
     "docs://reference/filters": (
         "reference-filters.md",
@@ -127,7 +128,8 @@ APP_RESOURCES: dict[str, tuple[str, str, str]] = {
         "Guide: the local search architecture",
         "The app's own end-user tour of the whole local stack -- Smart "
         "Embedder, Qdrant, the middleware, this MCP server and the agent "
-        "skills -- with the basic and advanced profiles on CPU or GPU.",
+        "skills -- with the basic and advanced profiles on CPU or GPU, and "
+        "the CPU-only mini profile that runs without Smart Embedder.",
     ),
     "docs://guide/hybrid-search-rerank": (
         "guide/hybrid-search-rerank.html",
@@ -139,11 +141,12 @@ APP_RESOURCES: dict[str, tuple[str, str, str]] = {
     "docs://guide/embedding-models": (
         "guide/embedding-models.html",
         "Guide: the embedding models",
-        "The app's own end-user guide to the two model profiles: which "
+        "The app's own end-user guide to the three model profiles: which "
         "model fills the dense, sparse and reranking roles under basic "
-        "(BGE) and advanced (Qwen + MILCO), their Hugging Face sources and "
-        "licenses, why ColBERT is produced but never stored, and what the "
-        "embedding contract means for a collection.",
+        "(BGE), advanced (Qwen + MILCO) and mini (Qwen ONNX + Qdrant BM25, "
+        "no reranker), their Hugging Face sources and licenses, why ColBERT "
+        "is produced but never stored, and what the embedding contract means "
+        "for a collection.",
     ),
     "docs://reference/middleware-api": (
         "reference/middleware-api.md",

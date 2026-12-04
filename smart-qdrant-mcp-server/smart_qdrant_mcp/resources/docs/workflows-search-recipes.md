@@ -4,6 +4,12 @@ Five concrete `qdrant_search` calls for common situations, each with the
 reasoning behind its parameters, followed by a checklist for when a search
 comes back empty.
 
+Recipes 3 and 5 rerank. The CPU-only `mini` profile has no reranker and
+refuses `rerank=true` with `Error: invalid request (rerank_unavailable)`, so
+under `mini` drop `rerank`, `rerank_top_k` and `rerank_normalize` from every
+recipe; each section says what replaces them. `qdrant_check_health` names
+the active profile.
+
 ## 1. Plain semantic question
 
 `qdrant_search` with `query="how do I rotate the token"` and nothing else.
@@ -30,6 +36,10 @@ sparse retriever's exact-token match has more room to survive into fusion,
 and keep reranking on so a lexically exact hit that fusion ranked low still
 gets a chance to move up before the final cut.
 
+Under `mini`, omit `rerank` and lean on the sparse side instead:
+`rrf_weights=[1.0, 1.5]` with `candidate_limit=200`. Its BM25 has no
+stemming, so search for the exact form of the identifier.
+
 ## 4. Paging a long ranking with `offset`
 
 Call `qdrant_search` with `limit=20`, then call it again with the same
@@ -40,12 +50,13 @@ identical across calls. Search reports no total match count the way
 signals — keep paging until a page comes back short or empty.
 
 Paging is bounded by `candidate_limit`: `offset` plus the larger of `limit`
-and `rerank_top_k` must fit inside it. With the shipped defaults
-(`candidate_limit=50`, `rerank_top_k=20`) the third page, `offset=40`, needs
-60 and is refused with `Error: invalid request — offset 40 needs
-candidate_limit >= 60 ...`. For a deep walk, set a larger `candidate_limit`
-(at most 200 shipped) on the first call and keep it identical on every page;
-past that ceiling, enumerate with `qdrant_scroll_points` instead.
+and `rerank_top_k` must fit inside it (plain `limit` without reranking, as
+always under `mini`). With the shipped defaults (`candidate_limit=50`,
+`rerank_top_k=20`) the third page, `offset=40`, needs 60 and is refused with
+`Error: invalid request — offset 40 needs candidate_limit >= 60 ...`. For a
+deep walk, set a larger `candidate_limit` (at most 200 shipped) on the first
+call and keep it identical on every page; past that ceiling, enumerate with
+`qdrant_scroll_points` instead.
 
 ## 5. Precision-first search
 
@@ -57,6 +68,10 @@ small `rerank_top_k` means only the very top fused hits pay the reranker's
 per-candidate cost, and a fused `score_threshold` prunes weak candidates
 before they even reach the reranker. The result favors a few
 high-confidence hits over broad recall.
+
+Under `mini` there is no reranker to buy precision: keep a small `limit`
+and a fused `score_threshold` read off an earlier `json` run, and expect
+less precision than this recipe gives under `basic` or `advanced`.
 
 ## "Search found nothing" checklist
 

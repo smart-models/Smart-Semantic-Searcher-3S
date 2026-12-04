@@ -43,7 +43,7 @@ accepts credentials, starts services or writes an environment file.
 | [environment.html](environment.html) | Initial configuration, Qdrant, access keys, applying edits and all template parameters in searchable groups. |
 | [architecture.html](architecture.html) | Service boundaries, deployment choices and agent/client request paths. |
 | [hybrid-search-rerank.html](hybrid-search-rerank.html) | Retrieval, fusion and reranking, with a computed ranking demonstration. |
-| [embedding-models.html](embedding-models.html) | The two model profiles: each model's role, characteristics, Hugging Face source and license, the ColBERT decision, the embedding contract and a side-by-side comparison. |
+| [embedding-models.html](embedding-models.html) | The three model profiles: each model's role, characteristics, Hugging Face source and license, the ColBERT decision, the embedding contract and a side-by-side comparison of basic and advanced. |
 | [README.md](README.md) | Maintenance boundaries, navigation contracts and verification. |
 
 ## Interface reference
@@ -101,7 +101,10 @@ For the model guide, keep every model fact (architecture, parameters,
 dimensions, context, languages, license) consistent with the linked Hugging
 Face model cards and with `server-embedder-reranker/README.md`; keep the
 pinned-revision prefixes consistent with
-`server-embedder-reranker/model_revisions.py`; and preserve the distinction
+`server-embedder-reranker/model_revisions.py`, and the mini profile's dense
+revision with `middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py`
+(a plain link: `data-model-source` marks only the Smart Embedder pins that
+`scripts/test_guide_models.py` checks); and preserve the distinction
 between what a model can produce (BGE-M3 ColBERT on a direct call) and what the
 stack stores and searches (dense + sparse only).
 Model source links use full immutable revisions with visible short prefixes.
