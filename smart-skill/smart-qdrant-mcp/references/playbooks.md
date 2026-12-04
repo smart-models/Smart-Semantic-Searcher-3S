@@ -361,7 +361,7 @@ Keyed by the text the tool returns; the full table is `docs://troubleshooting`.
 | `Error: inference capacity remained occupied after retries.` | Wait for active work to drain or reduce concurrency. |
 | `Error: export capacity is occupied.` | Retry after the active export ends. |
 | `Error: rate limited by the middleware.` | Wait, reduce concurrency, retry. |
-| `Error: a dependency is not ready (Qdrant or the embedder).` | `qdrant_check_health` to see which. Under `mini` its `Embedder detail` says why: `loading` → wait and retry; a load error or a Qdrant older than 1.15.2 → report it to the operator. |
+| `Error: a dependency is not ready (Qdrant or the embedder).` | `qdrant_check_health` to see which. Under `mini` its `Embedder detail` says why: `loading` → wait and retry; a load error or a Qdrant older than 1.19.0 → report it to the operator. |
 | `Error: the middleware did not respond (transient network failure)...` | A read was already retried (up to 3 attempts, `MCP_RETRY_ATTEMPTS`); a write was sent once, never retried. Retry a read. For a write, check first (`qdrant_count_points`, `qdrant_read_points`) — ingest and upsert are idempotent, so re-sending the same chunks is safe. If it persists, `qdrant_check_health`. |
 | `Error: the middleware failed with status 502 — Qdrant error: ...` (from `qdrant_export_collection`) | A page of the walk failed mid-export. Nothing was written — there is no such thing as a partial export file. `qdrant_check_health` first, then retry the whole call. |
 | `Error: the MCP server is not authorized against the middleware.` | Server config problem (`MIDDLEWARE_CLIENT_TOKEN`). Report it; retrying cannot fix it. |

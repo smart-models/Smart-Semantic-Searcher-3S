@@ -180,11 +180,13 @@ async def test_readyz_is_200_when_the_model_is_ready_and_qdrant_supports_bm25(
     }
 
 
-async def test_readyz_is_503_on_qdrant_older_than_1_15_2(monkeypatch, tmp_path):
-    response = await _ready_response(monkeypatch, tmp_path, FakeQdrant("1.15.1"))
+async def test_readyz_is_503_on_qdrant_older_than_1_19_0(monkeypatch, tmp_path):
+    response = await _ready_response(monkeypatch, tmp_path, FakeQdrant("1.18.2"))
 
     assert response.status_code == 503
-    assert "1.15.2" in response.json()["embedder_detail"]
+    assert response.json()["embedder_detail"] == (
+        "Qdrant 1.18.2 is older than 1.19.0: server-side BM25 is unavailable"
+    )
 
 
 async def test_readyz_is_503_when_the_qdrant_version_is_unreadable(
@@ -312,7 +314,7 @@ def test_readiness_message_carries_the_embedder_detail_for_the_inprocess_backend
 ):
     request = _readiness_request(_settings("inprocess", tmp_path))
     request.app.state.health_probe.embedder_detail = (
-        "Qdrant 1.14.0 is older than 1.15.2: server-side BM25 is unavailable"
+        "Qdrant 1.18.2 is older than 1.19.0: server-side BM25 is unavailable"
     )
 
     with pytest.raises(HTTPException) as exc:
@@ -320,7 +322,7 @@ def test_readiness_message_carries_the_embedder_detail_for_the_inprocess_backend
 
     assert exc.value.detail["message"] == (
         "Operations are disabled until Qdrant and in-process embedder are both "
-        "reachable. Embedder detail: Qdrant 1.14.0 is older than 1.15.2: "
+        "reachable. Embedder detail: Qdrant 1.18.2 is older than 1.19.0: "
         "server-side BM25 is unavailable"
     )
 

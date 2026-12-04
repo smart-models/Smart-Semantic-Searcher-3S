@@ -303,7 +303,7 @@ an exit code, so read its output rather than `$LASTEXITCODE`.
 - Under the `mini` profile (`EMBEDDING_BACKEND=inprocess`, set only by
   `compose.mini.yml`) the middleware embeds in-process: `inprocess/` runs a
   pinned FastEmbed ONNX dense model on CPU and hands the sparse side to
-  Qdrant as server-side BM25 (Qdrant 1.15.2+). It has no reranker, stamps its
+  Qdrant as server-side BM25 (Qdrant 1.19.0+). It has no reranker, stamps its
   own `mini` contract, and `fastembed` exists only in the `middleware-mini`
   image. Its rules live in the middleware README's "Under the mini profile".
 - The static console (`frontend/dist/`) is served in-process when

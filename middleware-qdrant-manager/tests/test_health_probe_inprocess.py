@@ -90,19 +90,21 @@ async def test_probe_reports_the_load_error():
     assert probe.embedder_detail == "model not prepared: run it"
 
 
-async def test_probe_flags_a_qdrant_older_than_1_15_2():
-    probe = _probe(FakeQdrant("1.15.1"), FakeLocalEmbedder())
+@pytest.mark.parametrize("version", ["1.15.2", "1.18.2"])
+async def test_probe_flags_a_qdrant_older_than_1_19_0(version):
+    # 1.19.0 is the first release that accepts the stemmer "none" option.
+    probe = _probe(FakeQdrant(version), FakeLocalEmbedder())
 
     await probe.probe_once()
 
     assert probe.embedder_reachable is False
     assert probe.embedder_detail == (
-        "Qdrant 1.15.1 is older than 1.15.2: server-side BM25 is unavailable"
+        f"Qdrant {version} is older than 1.19.0: server-side BM25 is unavailable"
     )
 
 
-async def test_probe_accepts_exactly_1_15_2():
-    probe = _probe(FakeQdrant("1.15.2"), FakeLocalEmbedder())
+async def test_probe_accepts_exactly_1_19_0():
+    probe = _probe(FakeQdrant("1.19.0"), FakeLocalEmbedder())
 
     await probe.probe_once()
 
@@ -117,7 +119,7 @@ async def test_probe_flags_an_unreadable_qdrant_version():
 
     assert probe.embedder_reachable is False
     assert probe.embedder_detail == (
-        "Qdrant version could not be read: server-side BM25 needs 1.15.2 or later"
+        "Qdrant version could not be read: server-side BM25 needs 1.19.0 or later"
     )
 
 

@@ -52,7 +52,7 @@ it.
 
 | Param | Default | Use it well |
 |---|---|---|
-| `response_format` | `markdown` | Use `json` to read `embedder_profile` (`basic`/`advanced`/`mini`) and `embedder_models` — the only MCP way to learn which profile is live, hence what the sparse retriever is (BGE-M3 lexical, MILCO learned-sparse, or BM25 computed by Qdrant under `mini`) and which cross-encoder reranks (none under `mini`: `reranker` is null). Under `mini` the result also carries `rerank_available: false` and `embedder_detail` — why the in-process embedder is not ready (`loading`, a load error such as `model not prepared: run the middleware-init-mini container`, or a Qdrant older than 1.15.2); null once ready. |
+| `response_format` | `markdown` | Use `json` to read `embedder_profile` (`basic`/`advanced`/`mini`) and `embedder_models` — the only MCP way to learn which profile is live, hence what the sparse retriever is (BGE-M3 lexical, MILCO learned-sparse, or BM25 computed by Qdrant under `mini`) and which cross-encoder reranks (none under `mini`: `reranker` is null). Under `mini` the result also carries `rerank_available: false` and `embedder_detail` — why the in-process embedder is not ready (`loading`, a load error such as `model not prepared: run the middleware-init-mini container`, or a Qdrant older than 1.19.0); null once ready. |
 
 Aggregates `/livez`, `/readyz`, `/health`, `/stats`. Never raises for an
 unhealthy stack — it reports `ready: false`. First call whenever anything

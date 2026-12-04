@@ -757,8 +757,9 @@ above still holds; these rules change or add to it.
   `qdrant/bm25` document and Qdrant tokenizes it server-side, on the full
   text, with fixed options:
   `{"tokenizer": "word", "stemmer": {"type": "none"}, "stopwords": {"languages": [], "custom": []}, "ascii_folding": true}`.
-  That keeps digits, needs no language, and does not stem. Qdrant 1.15.2 or
-  later is required; the bundled image is v1.20.0.
+  That keeps digits, needs no language, and does not stem. Qdrant 1.19.0 or
+  later is required, the first release that accepts the `none` stemmer; the
+  bundled image is v1.20.0.
 - **The model is prepared once, then read offline.** The one-shot
   `middleware-init-mini` container downloads the pinned files into
   `revisions/<revision>/` of the `middleware-mini-model` volume and writes
@@ -785,9 +786,9 @@ above still holds; these rules change or add to it.
   unchanged. `embedder_detail` is `null` once ready, otherwise one of
   `"loading"` (transient and rarely visible, since the port opens only after
   the load), the load error (for example `"model not prepared: run the middleware-init-mini
-  container"`), `"Qdrant <version> is older than 1.15.2: server-side BM25 is
+  container"`), `"Qdrant <version> is older than 1.19.0: server-side BM25 is
   unavailable"` or `"Qdrant version could not be read: server-side BM25 needs
-  1.15.2 or later"`. ONNX Runtime logs a harmless GPU device-discovery
+  1.19.0 or later"`. ONNX Runtime logs a harmless GPU device-discovery
   warning while it loads.
 - **One inference at a time, in blocks of two texts, searches first.** A
   search waits at most for the ingest block already running, plus the
@@ -966,7 +967,7 @@ it is destructive against `e2e_`-prefixed collections.
 | `422` with `code: "sparse_idf_required"` | `mini` only: a create or a schema-toggle update sent `sparse_idf: false`; Qdrant's BM25 needs the IDF modifier. | Send `sparse_idf: true`. |
 | `503` with `code: "embedder_loading"` | `mini` only: a request reached the in-process embedder while its model was still loading. Rarely seen: the port opens only after the load, and the readiness gate answers first with `dependencies_unavailable`. | Wait until `/readyz` answers 200. |
 | `503` with `code: "embedder_unavailable"` | `mini` only: the in-process model failed to load, most often with `model not prepared: run the middleware-init-mini container`. Not retryable. | Rerun `up cpu mini`, which runs `middleware-init-mini` first, and read that container's logs. |
-| `/readyz` `embedder_detail` says Qdrant is older than 1.15.2, or that its version could not be read | `mini` only: server-side BM25 needs Qdrant 1.15.2 or later. | Upgrade Qdrant, or use the bundled one (`QDRANT_BUNDLED=true`). |
+| `/readyz` `embedder_detail` says Qdrant is older than 1.19.0, or that its version could not be read | `mini` only: server-side BM25 needs Qdrant 1.19.0 or later. | Upgrade Qdrant, or use the bundled one (`QDRANT_BUNDLED=true`). |
 | `409` "Collection vectors are being regenerated" | A reindex job is pending on the collection. | Poll `GET .../reindex`, or cancel it. |
 | `400` on ingest | The path escaped `data/`, or `chunk_id_key` collided with a reserved key. | See the ingest contract above. |
 | Console shows stale UI | `frontend/dist/` is baked into the image. | Rebuild and restart the middleware. |

@@ -39,7 +39,7 @@ profile it is plain BM25, computed by Qdrant itself (`qdrant/bm25`) from the
 full chunk text, with the IDF modifier always on. Its options are fixed:
 word tokenizer, no stemming, no stop words, ASCII folding. That keeps
 digits and makes it language-neutral, but without stemming "rotate" does
-not match "rotating" either. It needs Qdrant 1.15.2 or later.
+not match "rotating" either. It needs Qdrant 1.19.0 or later.
 
 ## Worked example
 

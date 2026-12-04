@@ -46,5 +46,8 @@ BM25_OPTIONS: Mapping[str, object] = MappingProxyType(
     }
 )
 
-MIN_QDRANT_VERSION = (1, 15, 2)
+# Server-side BM25 arrived in Qdrant 1.15.2 and ``ascii_folding`` in 1.16.0,
+# but ``"stemmer": {"type": "none"}`` is accepted only from 1.19.0
+# (qdrant/qdrant#9376): an older Qdrant cannot apply BM25_OPTIONS.
+MIN_QDRANT_VERSION = (1, 19, 0)
 MODEL_MARKER_NAME = ".mini-model-complete"
