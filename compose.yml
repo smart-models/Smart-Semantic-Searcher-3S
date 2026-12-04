@@ -282,6 +282,41 @@ services:
       start_period: 30s
     logging: *default-logging
 
+  # CPU-only "mini" profile (compose.mini.yml): downloads the pinned model into
+  # the named volume once, then exits. Root only to chown the fresh volume; the
+  # bootstrap drops to 1000:1000 before any network library loads.
+  middleware-init-mini:
+    image: hybrid-manager/middleware:mini-local
+    pull_policy: never
+    container_name: qdrant-middleware-init-mini
+    profiles: [mini]
+    init: true
+    user: "0:0"
+    networks:
+      - private
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID]
+    read_only: true
+    restart: "no"
+    tmpfs:
+      - /tmp:size=64m
+    environment:
+      HF_HUB_OFFLINE: "0"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      # hf-xet writes under $HF_HOME/xet and the root filesystem is read-only.
+      HF_HOME: /tmp/hf-home
+      INPROCESS_MODEL_DIR: /app/mini_model
+    command: ["python3", "-m", "qdrant_middleware.inprocess.bootstrap"]
+    volumes:
+      - middleware-mini-model:/app/mini_model
+    # The spike measured 1.76 GiB during the hf-xet download: never below 2g.
+    mem_limit: 3g
+    cpus: 2.0
+    pids_limit: 100
+    logging: *default-logging
+
   smart-qdrant-mcp:
     build:
       context: .
@@ -591,6 +626,8 @@ volumes:
     name: ${SMART_EMBEDDER_CPU_STATE_VOLUME:-smart-embedder-state-cpu}
   embedder-state-gpu:
     name: ${SMART_EMBEDDER_GPU_STATE_VOLUME:-smart-embedder-state-gpu}
+  middleware-mini-model:
+    name: ${MINI_MODEL_VOLUME:-middleware-mini-model}
   qdrant-storage:
     name: ${QDRANT_STORAGE_VOLUME:-smart-semantic-searcher-qdrant}
 

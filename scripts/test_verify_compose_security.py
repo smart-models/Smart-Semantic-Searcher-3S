@@ -103,6 +103,159 @@ def resolved_config(
     return config
 
 
+def resolved_mini_config(qdrant: bool = False) -> dict:
+    """Return a hardened fixture for the mini overlay (no Smart Embedder)."""
+    config = {
+        "services": {
+            "middleware": {
+                "ports": [{"host_ip": "127.0.0.1", "target": 6336}],
+                "user": "1000:1000",
+                "read_only": True,
+                "cap_drop": ["ALL"],
+                "image": "hybrid-manager/middleware:mini-local",
+                "environment": {
+                    "HF_HUB_OFFLINE": "1",
+                    "EMBEDDING_BACKEND": "inprocess",
+                },
+                "volumes": [
+                    {
+                        "type": "volume",
+                        "source": "middleware-mini-model",
+                        "target": "/app/mini_model",
+                        "read_only": True,
+                    }
+                ],
+                "depends_on": {
+                    "middleware-init-mini": {
+                        "condition": "service_completed_successfully"
+                    }
+                },
+            },
+            "middleware-init-mini": {
+                "ports": [],
+                "user": "0:0",
+                "cap_drop": ["ALL"],
+                "cap_add": ["CHOWN", "SETGID", "SETUID"],
+                "read_only": True,
+                "restart": "no",
+                "command": [
+                    "python3",
+                    "-m",
+                    "qdrant_middleware.inprocess.bootstrap",
+                ],
+                "volumes": [
+                    {
+                        "type": "volume",
+                        "source": "middleware-mini-model",
+                        "target": "/app/mini_model",
+                    }
+                ],
+            },
+            "smart-qdrant-mcp": {
+                "ports": [{"host_ip": "127.0.0.1", "target": 6337}],
+                "user": "1000:1000",
+                "read_only": True,
+                "cap_drop": ["ALL"],
+            },
+        }
+    }
+    if qdrant:
+        reference = resolved_config("cpu", qdrant=True)["services"]
+        config["services"]["qdrant"] = reference["qdrant"]
+        config["services"]["qdrant-init"] = reference["qdrant-init"]
+    return config
+
+
+def mini_errors(config: dict, qdrant: bool = False) -> list[str]:
+    return validate_config(config, "cpu", mini=True, qdrant_bundled=qdrant)
+
+
+@pytest.mark.parametrize("qdrant", [False, True])
+def test_mini_shape_is_accepted(qdrant):
+    assert mini_errors(resolved_mini_config(qdrant), qdrant) == []
+
+
+def test_mini_shape_publishes_only_middleware_mcp_and_bundled_qdrant():
+    config = resolved_mini_config()
+    config["services"]["middleware-init-mini"]["ports"] = [
+        {"host_ip": "127.0.0.1", "target": 9000}
+    ]
+    assert any(
+        "unexpected set of services publishing ports" in error
+        for error in mini_errors(config)
+    )
+    # Qdrant leaking out of its profile is caught too.
+    leaked = resolved_mini_config(qdrant=True)
+    assert any(
+        "unexpected set of services publishing ports" in error
+        for error in mini_errors(leaked)
+    )
+    # And the bundled shape needs its publish.
+    missing = resolved_mini_config(qdrant=True)
+    missing["services"]["qdrant"]["ports"] = []
+    assert mini_errors(missing, True)
+
+
+def test_mini_shape_rejects_a_writable_model_mount_in_the_middleware():
+    config = resolved_mini_config()
+    config["services"]["middleware"]["volumes"][0]["read_only"] = False
+    assert any("read-only" in error for error in mini_errors(config))
+    del config["services"]["middleware"]["volumes"][0]
+    assert any("/app/mini_model" in error for error in mini_errors(config))
+
+
+def test_mini_shape_rejects_a_read_only_model_mount_in_the_init():
+    config = resolved_mini_config()
+    config["services"]["middleware-init-mini"]["volumes"][0]["read_only"] = True
+    assert any("writable" in error for error in mini_errors(config))
+
+
+@pytest.mark.parametrize(
+    "caps", [["CHOWN", "SETGID", "SETUID", "NET_ADMIN"], ["CHOWN"], []]
+)
+def test_mini_shape_rejects_extra_capabilities_on_the_init_container(caps):
+    config = resolved_mini_config()
+    config["services"]["middleware-init-mini"]["cap_add"] = caps
+    assert any("middleware-init-mini" in error for error in mini_errors(config))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("user", "1000:1000"),
+        ("read_only", False),
+        ("restart", "unless-stopped"),
+        ("command", ["python3", "evil.py"]),
+        ("cap_drop", []),
+    ],
+)
+def test_mini_init_container_shape_is_enforced(field, value):
+    config = resolved_mini_config()
+    config["services"]["middleware-init-mini"][field] = value
+    assert any("middleware-init-mini" in error for error in mini_errors(config))
+
+
+def test_mini_shape_rejects_any_smart_embedder_service():
+    config = resolved_mini_config()
+    config["services"]["smart-embedder-cpu"] = {"ports": []}
+    assert any("smart-embedder" in error for error in mini_errors(config))
+
+
+def test_mini_shape_requires_the_mini_image_and_offline_in_process_backend():
+    for mutate in (
+        lambda m: m.update(image="hybrid-manager/middleware:local"),
+        lambda m: m["environment"].update(HF_HUB_OFFLINE="0"),
+        lambda m: m["environment"].update(EMBEDDING_BACKEND="smart-embedder"),
+        lambda m: m.update(depends_on={}),
+        lambda m: m.update(read_only=False),
+        lambda m: m.update(user="0:0"),
+        lambda m: m.update(cap_drop=[]),
+    ):
+        config = resolved_mini_config()
+        mutate(config["services"]["middleware"])
+        assert mini_errors(config)
+
+
 @pytest.mark.parametrize("published", [False, True])
 def test_selected_gpu_both_services_and_private_port(published):
     config = selected_config(published)
@@ -199,7 +352,20 @@ def test_selected_gpu_requires_exactly_one_reservation(name, copies):
     assert validate_config(config, "gpu", gpu_device=verifier.GPU_VALIDATION_UUID)
 
 
-def test_verifier_resolves_eight_shapes_with_explicit_selected_environment(
+def test_main_renders_ten_shapes(monkeypatch):
+    monkeypatch.delenv("STACK_GPU_DEVICE", raising=False)
+    with (
+        patch.object(verifier, "resolve_config") as resolve,
+        patch.object(verifier, "validate_config", return_value=[]) as validate,
+    ):
+        assert verifier.main([]) == 0
+    assert resolve.call_count == 10
+    mini_calls = [c for c in validate.call_args_list if c.kwargs.get("mini")]
+    assert len(mini_calls) == 2
+    assert [c.kwargs["qdrant_bundled"] for c in mini_calls] == [False, True]
+
+
+def test_verifier_resolves_ten_shapes_with_explicit_selected_environment(
     monkeypatch,
 ):
     monkeypatch.setenv("STACK_GPU_DEVICE", "0")
@@ -213,7 +379,7 @@ def test_verifier_resolves_eight_shapes_with_explicit_selected_environment(
             )
             == 0
         )
-    assert resolve.call_count == 8
+    assert resolve.call_count == 10
     calls = resolve.call_args_list
     assert [call.args[1] for call in calls] == [
         "cpu",
@@ -224,6 +390,8 @@ def test_verifier_resolves_eight_shapes_with_explicit_selected_environment(
         "gpu",
         "gpu",
         "gpu",
+        "mini",
+        "mini",
     ]
     assert [call.kwargs.get("qdrant", False) for call in calls] == [
         False,
@@ -234,13 +402,17 @@ def test_verifier_resolves_eight_shapes_with_explicit_selected_environment(
         True,
         False,
         False,
+        False,
+        True,
     ]
-    for call in calls[-2:]:
+    for call in calls[-4:-2]:
         assert call.kwargs["overlays"][-1] == verifier.GPU_DEVICE_COMPOSE
         assert (
             call.kwargs["environment"]["STACK_GPU_DEVICE"]
             == verifier.GPU_VALIDATION_UUID
         )
+    for call in calls[-2:]:
+        assert call.kwargs["overlays"] == [verifier.MINI_COMPOSE]
     assert verifier.os.environ["STACK_GPU_DEVICE"] == "0"
 
 

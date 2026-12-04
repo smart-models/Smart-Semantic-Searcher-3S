@@ -218,6 +218,7 @@ jobs:
         run: |
           docker compose --env-file .env.example --profile cpu config --quiet
           docker compose --env-file .env.example --profile gpu config --quiet
+          docker compose --env-file .env.example -f compose.yml -f compose.mini.yml --profile mini config --quiet
 
       - name: Compose security invariants
         run: python scripts/verify_compose_security.py --env-file .env.example

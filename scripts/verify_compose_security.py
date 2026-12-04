@@ -20,6 +20,11 @@ else:
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 EMBEDDER_PRIVATE_COMPOSE = REPOSITORY_ROOT / "compose.embedder-private.yml"
 GPU_DEVICE_COMPOSE = REPOSITORY_ROOT / "compose.gpu-device.yml"
+MINI_COMPOSE = REPOSITORY_ROOT / "compose.mini.yml"
+MINI_IMAGE = "hybrid-manager/middleware:mini-local"
+MINI_INIT = "middleware-init-mini"
+MINI_MODEL_TARGET = "/app/mini_model"
+MINI_INIT_COMMAND = ["python3", "-m", "qdrant_middleware.inprocess.bootstrap"]
 GPU_VALIDATION_UUID = "GPU-11111111-1111-1111-1111-111111111111"
 EXPECTED_PUBLISHED_PORTS = {
     "middleware": 6336,
@@ -156,6 +161,71 @@ def _qdrant_violations(services: Mapping[str, Any]) -> list[str]:
     return errors
 
 
+def _model_mount(service: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """Return the mini model volume mount of a service, or None."""
+    for mount in service.get("volumes") or []:
+        if isinstance(mount, Mapping) and mount.get("target") == MINI_MODEL_TARGET:
+            return mount
+    return None
+
+
+def _mini_violations(services: Mapping[str, Any]) -> list[str]:
+    """Return the violations of the mini shape (``compose.mini.yml``, profile mini).
+
+    The middleware embeds in-process: it runs the mini image with the same
+    non-root, read-only, capability-dropped shape as every publisher (checked by
+    the caller), mounts the model volume read-only, never reaches Hugging Face
+    and waits for the one-shot init. The init is the only writer of the volume:
+    root with the three bootstrap capabilities, no port, no restart. No Smart
+    Embedder service may resolve in this shape.
+    """
+    errors = [
+        f"service {name} must not resolve in the mini shape"
+        for name in services
+        if str(name).startswith("smart-embedder")
+    ]
+    middleware = services.get("middleware")
+    init_service = services.get(MINI_INIT)
+    if not isinstance(middleware, Mapping) or not isinstance(init_service, Mapping):
+        return [*errors, f"mini shape does not resolve middleware and {MINI_INIT}"]
+
+    if middleware.get("image") != MINI_IMAGE:
+        errors.append(f"service middleware must use the image {MINI_IMAGE}")
+    environment = middleware.get("environment")
+    if not isinstance(environment, Mapping):
+        environment = {}
+    if environment.get("HF_HUB_OFFLINE") != "1":
+        errors.append("service middleware must set HF_HUB_OFFLINE=1")
+    if environment.get("EMBEDDING_BACKEND") != "inprocess":
+        errors.append("service middleware must set EMBEDDING_BACKEND=inprocess")
+    dependency = (middleware.get("depends_on") or {}).get(MINI_INIT, {})
+    if dependency.get("condition") != "service_completed_successfully":
+        errors.append(f"service middleware must wait for successful {MINI_INIT}")
+
+    mount = _model_mount(middleware)
+    if mount is None or mount.get("read_only") is not True:
+        errors.append(f"service middleware must mount {MINI_MODEL_TARGET} read-only")
+    mount = _model_mount(init_service)
+    if mount is None or mount.get("read_only") is True:
+        errors.append(f"service {MINI_INIT} must mount {MINI_MODEL_TARGET} writable")
+
+    if init_service.get("ports"):
+        errors.append(f"service {MINI_INIT} must not publish ports")
+    if init_service.get("user") != "0:0":
+        errors.append(f"service {MINI_INIT} must start the volume bootstrap as root")
+    if set(init_service.get("cap_drop") or []) != {"ALL"}:
+        errors.append(f"service {MINI_INIT} must drop all capabilities")
+    if set(init_service.get("cap_add") or []) != {"CHOWN", "SETGID", "SETUID"}:
+        errors.append(f"service {MINI_INIT} must have only bootstrap capabilities")
+    if init_service.get("read_only") is not True:
+        errors.append(f"service {MINI_INIT} must use a read-only root filesystem")
+    if init_service.get("restart") != "no":
+        errors.append(f'service {MINI_INIT} must set restart: "no"')
+    if list(init_service.get("command") or []) != MINI_INIT_COMMAND:
+        errors.append(f"service {MINI_INIT} must run {' '.join(MINI_INIT_COMMAND)}")
+    return errors
+
+
 def validate_config(
     config: Mapping[str, Any],
     profile: str,
@@ -163,6 +233,7 @@ def validate_config(
     embedder_published: bool = True,
     qdrant_bundled: bool = False,
     gpu_device: str | None = None,
+    mini: bool = False,
 ) -> list[str]:
     """Return violations found in a resolved Compose configuration.
 
@@ -175,6 +246,9 @@ def validate_config(
     loopback port and carry the same hardening. The publisher set is compared
     for exact equality either way, so both a missing publish and an unexpected
     extra one are caught -- a Qdrant leaking out of its profile included.
+    ``mini`` is the shape produced by ``compose.mini.yml`` with the ``mini``
+    profile: no Smart Embedder resolves, so its checks do not apply and
+    ``_mini_violations`` applies instead.
     """
     errors: list[str] = []
     services = config.get("services")
@@ -184,9 +258,13 @@ def validate_config(
     expected_embedder = f"smart-embedder-{profile}"
     expected_init = f"smart-embedder-init-{profile}"
     expected_publishers = {"middleware", "smart-qdrant-mcp"}
-    if embedder_published:
-        expected_publishers.add(expected_embedder)
-    hardened = ["middleware", "smart-qdrant-mcp", expected_embedder]
+    hardened = ["middleware", "smart-qdrant-mcp"]
+    if mini:
+        errors.extend(_mini_violations(services))
+    else:
+        if embedder_published:
+            expected_publishers.add(expected_embedder)
+        hardened.append(expected_embedder)
     if qdrant_bundled:
         expected_publishers.add("qdrant")
         hardened.append("qdrant")
@@ -226,17 +304,17 @@ def validate_config(
         if isinstance(service, Mapping):
             errors.extend(_hardening_violations(service_name, service))
 
-    if expected_embedder not in services:
+    if not mini and expected_embedder not in services:
         errors.append(f"profile {profile} does not resolve service {expected_embedder}")
-    if expected_init not in services:
+    if not mini and expected_init not in services:
         errors.append(f"profile {profile} does not resolve service {expected_init}")
     if actual_publishers != expected_publishers:
         errors.append(
             "unexpected set of services publishing ports: "
             f"expected {sorted(expected_publishers)}, got {sorted(actual_publishers)}"
         )
-    runtime = services.get(expected_embedder)
-    init_service = services.get(expected_init)
+    runtime = None if mini else services.get(expected_embedder)
+    init_service = None if mini else services.get(expected_init)
     if isinstance(runtime, Mapping) and isinstance(init_service, Mapping):
         runtime_mounts = {
             mount.get("target"): mount
@@ -384,7 +462,7 @@ def resolve_config(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Validate the CPU and GPU deployment profiles."""
+    """Validate the CPU, GPU and mini deployment profiles."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--env-file",
@@ -444,6 +522,25 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             )
 
+    # The mini shapes: compose.mini.yml with the mini profile, without and with
+    # the bundled Qdrant. Hardware selectors and the embedder overlay do not
+    # apply: no Smart Embedder service exists there.
+    for bundled in (False, True):
+        label = "mini/default" + ("/bundled-qdrant" if bundled else "")
+        try:
+            config = resolve_config(
+                env_file, "mini", overlays=[MINI_COMPOSE], qdrant=bundled
+            )
+        except RuntimeError as exc:
+            violations.append(f"{label}: {exc}")
+            continue
+        violations.extend(
+            f"{label}: {error}"
+            for error in validate_config(
+                config, "mini", mini=True, qdrant_bundled=bundled
+            )
+        )
+
     if violations:
         for violation in violations:
             print(f"[ERROR] {violation}", file=sys.stderr)
@@ -451,7 +548,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(
         "Compose security invariants verified for CPU and GPU profiles, "
         "with and without the published Smart Embedder port, "
-        "including single-GPU reservations and the bundled Qdrant (eight shapes)."
+        "including single-GPU reservations, the bundled Qdrant and the mini "
+        "profile (ten shapes)."
     )
     return 0
 

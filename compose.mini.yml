@@ -1,0 +1,24 @@
+# Overlay for the CPU-only "mini" profile: the middleware embeds in-process
+# (no Smart Embedder, no reranker). The launchers pass it together with
+# `--profile mini`: depends_on below names middleware-init-mini, which only
+# resolves when that profile is enabled. It adds no published port.
+services:
+  middleware:
+    build:
+      target: middleware-mini
+    image: hybrid-manager/middleware:mini-local
+    environment:
+      # EMBEDDING_BACKEND is set here and nowhere else; the model is already in
+      # the volume, so the serving container never reaches Hugging Face.
+      EMBEDDING_BACKEND: inprocess
+      INPROCESS_EMBED_THREADS: ${INPROCESS_EMBED_THREADS:-4}
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - middleware-mini-model:/app/mini_model:ro
+    depends_on:
+      middleware-init-mini:
+        condition: service_completed_successfully
+        restart: true
+    # Spike: fp32 peak of 2578 MiB (2 x 1024 tokens) plus 30% headroom.
+    mem_limit: 4g
+    cpus: 4.0
