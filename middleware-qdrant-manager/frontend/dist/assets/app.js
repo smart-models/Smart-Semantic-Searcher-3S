@@ -990,7 +990,9 @@ function updateQueryUI() {
   // Caption visibility (hidden while opsLocked) is handled by applyLockdowns();
   // this just keeps the text in sync with the current hybrid/payload-only mode.
   $("ql-query-mode").textContent = hybridActive
-    ? "HYBRID SEARCH IS ACTIVE - DENSE + SPARSE RETRIEVAL AND OPTIONAL RERANKING"
+    ? (queryConfig.rerankAvailable
+      ? "HYBRID SEARCH IS ACTIVE - DENSE + SPARSE RETRIEVAL AND OPTIONAL RERANKING"
+      : "HYBRID SEARCH IS ACTIVE - DENSE + SPARSE RETRIEVAL, NO RERANKER (MINI PROFILE)")
     : "HYBRID SEARCH IS DISABLED - PAYLOAD-ONLY MODE FILTERING";
 
   $("ql-embedding-guard").innerHTML =

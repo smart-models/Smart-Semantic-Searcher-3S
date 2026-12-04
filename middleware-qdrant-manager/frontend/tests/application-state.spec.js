@@ -278,6 +278,8 @@ test("mini profile disables the rerank controls", async ({ page }) => {
     await expect(page.locator(`#${id}`)).toBeDisabled();
   }
   await expect(page.locator("#ql-rerank")).not.toBeChecked();
+  await expect(page.locator("#ql-query-mode")).toHaveText(
+    "HYBRID SEARCH IS ACTIVE - DENSE + SPARSE RETRIEVAL, NO RERANKER (MINI PROFILE)");
   await expect(page.locator("#ql-rerank-reason")).toBeVisible();
   await expect(page.locator("#ql-rerank-reason")).toHaveText("Not available in the mini profile");
   await expect(page.locator("#ql-rerank")).toHaveAttribute("aria-describedby", /ql-rerank-reason/);
@@ -300,6 +302,8 @@ test("standard console keeps the rerank controls when rerankAvailable is absent"
   await page.locator("#ql-query").fill("hybrid question");
   await expect(page.locator("#ql-rerank")).toBeEnabled();
   await expect(page.locator("#ql-rerank")).toBeChecked();
+  await expect(page.locator("#ql-query-mode")).toHaveText(
+    "HYBRID SEARCH IS ACTIVE - DENSE + SPARSE RETRIEVAL AND OPTIONAL RERANKING");
   await expect(page.locator("#ql-rerank-reason")).toHaveCount(0);
   await expect(page.locator("#ql-request-json")).toContainText('"rerank": true');
   expect(mock.errors).toEqual([]);
