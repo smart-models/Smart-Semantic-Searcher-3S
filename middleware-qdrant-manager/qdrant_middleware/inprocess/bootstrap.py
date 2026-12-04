@@ -81,10 +81,15 @@ def _write_marker(model_dir: Path, revision: str) -> None:
         raise
 
 
+def _missing_files(model_dir: Path) -> list[str]:
+    """Return the pinned model files that are not regular files on disk."""
+    root = model_path(model_dir)
+    return [name for name in MINI_DENSE_FILES if not (root / name).is_file()]
+
+
 def _files_present(model_dir: Path) -> bool:
     """Return whether every pinned model file exists as a regular file."""
-    root = model_path(model_dir)
-    return all((root / name).is_file() for name in MINI_DENSE_FILES)
+    return not _missing_files(model_dir)
 
 
 def prepare_model(
@@ -116,6 +121,13 @@ def prepare_model(
         local_dir=target,
         allow_patterns=list(MINI_DENSE_FILES),
     )
+    # snapshot_download does not fail when an allow_patterns entry matches
+    # nothing, so verify the files before the marker vouches for them.
+    missing = _missing_files(model_dir)
+    if missing:
+        raise RuntimeError(
+            f"Mini model download is incomplete, missing: {', '.join(missing)}"
+        )
     _write_marker(model_dir, MINI_DENSE_REVISION)
     logger.info("Mini model ready at %s", target)
     return target

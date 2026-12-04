@@ -119,6 +119,23 @@ def test_marker_is_written_only_after_a_successful_download(tmp_path):
     assert read_marker(tmp_path) is None
 
 
+def test_marker_is_not_written_when_the_download_leaves_files_missing(tmp_path):
+    def partial_download(**kwargs):
+        local_dir = Path(kwargs["local_dir"])
+        for name in kwargs["allow_patterns"]:
+            if name == "onnx/model.onnx_data":
+                continue
+            target = local_dir / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"x")
+        return str(local_dir)
+
+    with pytest.raises(RuntimeError, match="onnx/model.onnx_data"):
+        prepare_model(tmp_path, download=partial_download)
+
+    assert read_marker(tmp_path) is None
+
+
 def _record_privilege_calls(monkeypatch, events):
     monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
     monkeypatch.setattr(
