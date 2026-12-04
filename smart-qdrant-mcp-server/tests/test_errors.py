@@ -37,6 +37,28 @@ def test_422_names_the_field_and_reason():
 
 
 @pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        (
+            "rerank_unavailable",
+            "Reranking is not available in the mini profile. "
+            "Omit rerank or set it to false.",
+        ),
+        (
+            "sparse_idf_required",
+            "The mini profile computes BM25 in Qdrant, which needs the IDF "
+            "modifier. Set sparse_idf to true.",
+        ),
+    ],
+)
+def test_coded_refusal_keeps_its_code_and_message(code, message):
+    text = describe_error(err(422, {"code": code, "message": message}))
+    assert text.startswith("Error: invalid request")
+    assert code in text
+    assert "mini profile" in text
+
+
+@pytest.mark.parametrize(
     "detail",
     [
         'Qdrant query failed: Bad request: Index required but not found for "lang" '

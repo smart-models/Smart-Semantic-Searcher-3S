@@ -139,7 +139,11 @@ class CreateCollectionInput(BaseModel):
         ..., description="Enable vector quantization for this collection (e.g. true)"
     )
     sparse_idf: bool = Field(
-        ..., description="Enable the sparse-vector IDF modifier (e.g. true)"
+        ...,
+        description=(
+            "Enable the sparse-vector IDF modifier (e.g. true); the mini "
+            "profile refuses false with 422 sparse_idf_required"
+        ),
     )
     sparse_on_disk: bool = Field(
         ...,
@@ -201,7 +205,11 @@ class UpdateSchemaTogglesInput(BaseModel):
         default=None, description="New value for quantization enablement (e.g. true)"
     )
     sparse_idf: Optional[bool] = Field(
-        default=None, description="New value for the sparse IDF modifier (e.g. false)"
+        default=None,
+        description=(
+            "New value for the sparse IDF modifier (e.g. false); the mini "
+            "profile refuses false with 422 sparse_idf_required"
+        ),
     )
     sparse_on_disk: Optional[bool] = Field(
         default=None,
@@ -591,10 +599,12 @@ def register(mcp: MCPServer, ctx: ToolContext) -> None:
         is rejected before any request reaches the middleware.
 
         Vector dimension, distance metric and the vector names are NOT
-        settable here and have no parameter: the schema follows the embedding
-        profile the Smart Embedder is running (dense dimension 1024 under both
-        the basic and advanced profiles). A collection that needs a different
-        dimension needs a different embedder, not a different argument.
+        settable here and have no parameter: the schema follows the active
+        embedding profile (dense dimension 1024 under every profile: basic,
+        advanced and mini). A collection that needs a different dimension
+        needs a different embedder, not a different argument. The mini
+        profile computes BM25 in Qdrant, which needs the IDF modifier, so it
+        refuses ``sparse_idf=false`` with 422 ``sparse_idf_required``.
 
         Args:
             params (CreateCollectionInput): Validated input containing:

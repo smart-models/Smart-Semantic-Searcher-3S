@@ -3,7 +3,8 @@
 **Contents**
 
 - Monitoring — `qdrant_check_health`
-- Search — `qdrant_search`; inference admission and rerank capacity failures
+- Search — `qdrant_search`; inference admission, rerank capacity and
+  mini-profile refusals
 - Collections — `list`, `get`, `verify`, `create`, `update_schema_toggles`,
   `delete`
 - Payload indexes — `list_payload_keys`, `list_payload_indexes`,
@@ -51,7 +52,7 @@ it.
 
 | Param | Default | Use it well |
 |---|---|---|
-| `response_format` | `markdown` | Use `json` to read `embedder_profile` (`basic`/`advanced`) and `embedder_models` — the only MCP way to learn which profile is live, hence what the sparse retriever is (BGE-M3 lexical vs MILCO learned-sparse) and which cross-encoder reranks. |
+| `response_format` | `markdown` | Use `json` to read `embedder_profile` (`basic`/`advanced`/`mini`) and `embedder_models` — the only MCP way to learn which profile is live, hence what the sparse retriever is (BGE-M3 lexical, MILCO learned-sparse, or BM25 computed by Qdrant under `mini`) and which cross-encoder reranks (none under `mini`: `reranker` is null). Under `mini` the result also carries `rerank_available: false` and `embedder_detail` — why the in-process embedder is not ready (`loading`, a load error such as `model not prepared: run the middleware-init-mini container`, or a Qdrant older than 1.15.2); null once ready. |
 
 Aggregates `/livez`, `/readyz`, `/health`, `/stats`. Never raises for an
 unhealthy stack — it reports `ready: false`. First call whenever anything
@@ -78,7 +79,7 @@ default for this call only.
 | `fusion` | `rrf` | `rrf`: rank-based, immune to score-scale differences — the robust default. `dbsf`: normalizes each retriever's raw scores (3-sigma) so magnitude counts; better only when both retrievers are well-calibrated, and one outlier score can skew a query — if DBSF rankings look unstable, raise `candidate_limit`. Choose between them on a golden query set, not by taste. |
 | `rrf_k` | Qdrant's own default (2) | Only valid with `fusion="rrf"`. Smoothing constant: small k sharpens the top-rank advantage, large k (canonical paper value 60, typical range 40–80) flattens it. Change it only with evaluation evidence. |
 | `rrf_weights` | equal | Only valid with `fusion="rrf"`. Exactly two non-negative floats, **positional: `[dense, sparse]`**. Upweight sparse (e.g. `[1.0, 1.5]`) for identifier/keyword-heavy corpora, dense for natural-language QA. |
-| `rerank` | `true` | The cross-encoder reads query + document together in one pass — the single biggest precision lever. Keep on for quality; set `false` for cheap broad sweeps. |
+| `rerank` | `true` (`false` under `mini`) | The cross-encoder reads query + document together in one pass — the single biggest precision lever. Keep on for quality; set `false` for cheap broad sweeps. The `mini` profile has no reranker: omit it there — `true` is refused with 422, shown as `Error: invalid request (rerank_unavailable) — …`. |
 | `rerank_top_k` | 20 (max 200) | Cost/precision knob: only this many fused hits pay the reranker's per-candidate forward pass. Must be `≤ candidate_limit` (else 422, shown as `Error: invalid request — …`). 10 for precision-first, larger for recall. |
 | `rerank_normalize` | `true` | Keep on: reranker scores come back on a comparable 0–1 scale. |
 | `filters` | none | Pre-filters **both** retrievers before fusion — hits only compete inside the filtered subset. Every key you filter on must be indexed first (`qdrant_create_payload_index`): every collection runs Qdrant strict mode, which refuses an unindexed key — or a value type the key's index cannot take — with `'<key>' has no payload index that can serve this filter`. The same holds for every other `filters`-taking tool, writes included. Grammar: `docs://reference/filters`. |
@@ -103,14 +104,20 @@ never counts matches — use `qdrant_count_points` for that.
 Not available through this tool (Qdrant features this stack deliberately
 does not expose): per-prefetch `score_threshold`, Formula Query, `group_by`,
 recommend/discover, and multivector/ColBERT search — ColBERT output is
-turned off at the embedding call in both profiles. Do not propose them.
+turned off at the embedding call under `basic`, and `advanced` and `mini`
+have no ColBERT model. Do not propose them.
 
 **Use the error detail to choose recovery.** `request_budget_exceeded`
 (413) means the conservative input-token or output-byte admission estimate
 exceeds one request's budget: reduce batch size, input length or vector output.
 `request_budget_busy` (upstream 503, wrapped as 502 after middleware retries)
 means accepted work holds capacity: wait for it to drain or reduce concurrency.
-These estimates are not physical RAM/VRAM limits.
+These estimates are not physical RAM/VRAM limits. Neither applies under the
+`mini` profile, which has no Smart Embedder.
+
+`rerank_unavailable` (422) is the `mini` profile refusing `rerank=true`: it
+has no reranker. Repeat the call without `rerank`; `rerank_top_k` and
+`rerank_normalize` change nothing there.
 
 `rerank_capacity_exceeded` (413) means a query/passage pair did not fit the
 reranker's GPU memory. It is
@@ -168,7 +175,7 @@ This is the first diagnostic when `qdrant_search` refuses with a contract
 | `collection_name` | server default | Explicit **required** when `recreate=true` (the confirm is checked against it). |
 | `dense_on_disk` | — (**required**) | true trades RAM for latency on dense vectors. No server-side fallback exists — choose deliberately, read `docs://concepts/qdrant-data-model` first. |
 | `quantization` | — (**required**) | Enables compressed vectors + makes `rescore`/`oversampling` meaningful at search time. |
-| `sparse_idf` | — (**required**) | IDF modifier on sparse weights — almost always what you want for lexical retrieval. |
+| `sparse_idf` | — (**required**) | IDF modifier on sparse weights — almost always what you want for lexical retrieval. Under `mini` it must be `true`: BM25 is computed by Qdrant and needs it, so `false` is refused with 422 `sparse_idf_required`. |
 | `sparse_on_disk` | — (**required**) | Same memory/latency trade for sparse. |
 | `on_disk_payload` | middleware default | Payload on disk: larger-than-RAM collections. |
 | `recreate` | `false` | **Drops every point** first. Requires explicit `collection_name` + `confirm` == it. |
@@ -183,7 +190,7 @@ indexes** in place — the idempotent "make it so" call.
 | Param | Default | Use it well |
 |---|---|---|
 | `collection_name` | — (required) | — |
-| `dense_on_disk`, `quantization`, `sparse_idf`, `sparse_on_disk`, `on_disk_payload` | omitted = unchanged | Set at least one (zero toggles is a hard error). In-place and reversible, no gate — the safe way to flip a toggle without recreating. Still a mutation: refused with `blocked by an active reindex job` while a reindex is running or paused. |
+| `dense_on_disk`, `quantization`, `sparse_idf`, `sparse_on_disk`, `on_disk_payload` | omitted = unchanged | Set at least one (zero toggles is a hard error). In-place and reversible, no gate — the safe way to flip a toggle without recreating. Still a mutation: refused with `blocked by an active reindex job` while a reindex is running or paused. Under `mini`, `sparse_idf=false` is refused with 422 `sparse_idf_required`. |
 | `response_format` | `markdown` | — |
 
 ### `qdrant_delete_collection`
@@ -356,6 +363,12 @@ One call carries at most `INGEST_MAX_CHUNKS` chunks (10000 shipped), file or
 inline: more is refused with 413 before anything is embedded, and this server
 reports it as `Error: request body too large.` — split the source across
 calls sharing one `source_id`.
+
+Under the CPU-only `mini` profile embedding is much slower (indicative, not a
+guarantee: about 0.3 chunks/s for ~500-token chunks on a 4-thread laptop), so
+a call carrying more than a few dozen chunks can outlast `MCP_HTTP_TIMEOUT`
+(120 s). Send smaller calls there, and after a timeout check with
+`qdrant_count_points` before re-sending.
 
 ### `qdrant_ingest_file`
 
@@ -646,7 +659,7 @@ remove them. `qdrant_set_payload` cannot set `text`; use
 | `qdrant_set_payload` / `qdrant_delete_payload_keys` / `qdrant_clear_payload` ids | **1000** | Lower than the point writes on purpose: these fan out one request per id (no bulk-by-ids endpoint exists), so a bigger list cannot finish or report inside one call. `selector="filter"` writes any number of points in a single request. |
 | `EXPORT_MAX_POINTS` / `EXPORT_MAX_BYTES` | 50000 / 67108864 | Whole collection only. Checked during the walk; bytes include the complete encoded document. Exceeding either returns 413 with no published file. |
 | `EXPORT_MAX_CONCURRENT` | 1 per middleware app | 503 before scrolling when all export slots are occupied. |
-| `SMART_EMBEDDER_MAX_INFLIGHT_TOKENS` / `SMART_EMBEDDER_MAX_INFLIGHT_OUTPUT_BYTES` | 1048576 / 268435456 | Shared conservative inference admission estimates (UTF-8 bytes, not tokens; the token default covers one 32-pair rerank at full length). One oversized request gets 413; occupied capacity gets upstream 503. Active native work retains its reservation after caller cancellation. |
+| `SMART_EMBEDDER_MAX_INFLIGHT_TOKENS` / `SMART_EMBEDDER_MAX_INFLIGHT_OUTPUT_BYTES` | 1048576 / 268435456 | Shared conservative inference admission estimates (UTF-8 bytes, not tokens; the token default covers one 32-pair rerank at full length). One oversized request gets 413; occupied capacity gets upstream 503. Active native work retains its reservation after caller cancellation. Not applied under `mini`, which has no Smart Embedder. |
 | Search `limit` / `candidate_limit` | 50 / 200 (shipped `QUERY_MAX_*`) | Deep paging hits the candidate ceiling — see `qdrant_search.offset`. |
 | `confirm` token length | 255 chars | Over-long tokens refused locally. |
 | Filter depth / conditions | 20 / 100 (configurable) | Rejected before reaching Qdrant. |
@@ -679,7 +692,7 @@ component READMEs:
 | `docs://guide/environment` | A user asks what a `.env` setting does or how a change is applied. |
 | `docs://guide/architecture` | Explaining how the local stack fits together. |
 | `docs://guide/hybrid-search-rerank` | Explaining hybrid search and reranking to an end user. |
-| `docs://guide/embedding-models` | Which models the `basic` and `advanced` profiles run, their sources and licenses. |
+| `docs://guide/embedding-models` | Which models the `basic`, `advanced` and `mini` profiles run, their sources and licenses. |
 | `docs://reference/middleware-api` | The REST behaviour behind a tool's response. |
 | `docs://reference/launcher-scripts` | Exact launcher commands, flags and exit codes. |
 | `docs://reference/smart-embedder` | Embedding and reranking behaviour, profiles, inference limits. |
