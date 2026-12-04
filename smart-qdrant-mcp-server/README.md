@@ -330,7 +330,7 @@ explains its reasoning rather than restating it.
 | Prompt | Arguments | Walks through |
 |---|---|---|
 | `qdrant_bootstrap_collection` | `collection_name`, `source_path` | Health check → check for an existing collection → create → index payload keys → ingest → verify the count → one sanity search. |
-| `qdrant_diagnose_search_quality` | `collection_name`, `query` | Data present? → schema/contract valid? → run the query with diagnostics → widen candidates/enable rerank → check filter indexes and values → scroll to confirm content exists vs. ranks badly. |
+| `qdrant_diagnose_search_quality` | `collection_name`, `query` | Check data and schema/contract, run a query with diagnostics, widen candidates, try reranking if available, then inspect filter indexes and scroll for the expected content. |
 | `qdrant_safe_reindex` | `collection_name` | Preflight → review blockers/invalid points → start (confirm-gated) → wait on status → avoid mutating the collection while active → verify and search once complete. |
 
 ## Configuration
@@ -546,7 +546,7 @@ Every collection runs Qdrant strict mode, so `lang` must carry a `keyword`
 index first or the call is refused. See
 `docs://reference/filters` and `qdrant_list_payload_indexes`.
 
-**High-recall search:**
+**High-recall search with reranking (basic or advanced):**
 ```json
 qdrant_search {
   "query": "rare edge case handling",
@@ -560,7 +560,8 @@ qdrant_search {
 Raises how many candidates each retriever fetches before fusion
 (`candidate_limit`) and how many fused hits reach the reranker
 (`rerank_top_k`), trading latency for a better chance of surfacing a hit that
-ranks low in either retriever alone.
+ranks low in either retriever alone. Under `mini`, widen `candidate_limit`
+and omit both rerank fields.
 
 ### Ingest
 
@@ -808,7 +809,8 @@ without the reranker and reports hit@1, recall@5, recall@10, MRR and nDCG@10,
 overall and per category. It exits non-zero when an overall metric falls more
 than 0.05 below `evals/retrieval_baseline.json` for the active embedder
 profile; `--write-baseline` records the current scores for that profile. It
-needs the seeded stack and the MCP token, like the seed:
+needs a seeded `basic` or `advanced` stack and the MCP token. The paired
+evaluation requests `rerank=true` on its second pass, which `mini` refuses.
 
 ```bash
 python3 smart-qdrant-mcp-server/evals/retrieval_eval.py --token <MCP token>

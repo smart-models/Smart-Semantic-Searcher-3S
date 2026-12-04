@@ -49,7 +49,7 @@ embeds in-process and Qdrant computes the sparse BM25 vector itself.
 | `guide/` | Six standalone HTML field guides — `getting-started`, `cli`, `environment`, `architecture`, `hybrid-search-rerank`, `embedding-models` — plus their README and `FONT-LICENSES.txt`. Each page embeds its own CSS, classic JS, WOFF2 fonts and font notices, so it opens over `file://` with no server, build step or network. **Copied verbatim into the MCP server — see [Copied documents](#copied-documents).** |
 | `scripts/` | What the launchers and CI call: the shared planner `stack_core.py` with its host GPU probe `stack_gpu_probe.py`; the preflight verifiers `verify_token_config.py` and `verify_compose_security.py`; `verify_dependencies.py` (network-dependent OSV/SBOM audit) with `security_constraints.py` and `render_dependency_audit_issue.py` beside it; the release gate `release_evidence.py`; the shared fixture helper `stack_test_support.py`; and their tests. |
 | `stack.ps1` / `stack.sh` | **At the repository root.** The only supported way to build/start/stop the stack. |
-| `requirements/` | Human-maintained direct pins (`middleware.txt`, `embedder-cpu.txt`, `embedder-gpu.txt`, `embedder-base.txt`, `shared.txt`, `mcp.txt`, `dev.txt`, `ci.txt`), the `security-constraints.txt` floor applied over them, and `locks/` transitive constraints applied only inside Docker builds. [`requirements/README.md`](requirements/README.md) is its reference. |
+| `requirements/` | Direct pins for each service and its image variants, including `middleware-mini.txt`, plus development and CI inputs. Docker builds use the target's lock from `locks/`. See the [dependency reference](requirements/README.md) for the full input map and security overrides. |
 | `.github/` | Three workflows, `dependabot.yml`, the pull request template and the operator release checklist, documented in [`.github/AGENTS.md`](.github/AGENTS.md): `workflows/ci.yml` (every push to `main` and every PR), `workflows/dependency-audit.yml` (weekly OSV/SBOM cron that opens, updates and closes one deduplicated issue), `workflows/release-check.yml` (manual release checks and evidence), and `RELEASE_CHECKLIST.md`. Add a job to `ci.yml` when you add a suite. |
 | `compose.yml` / `Dockerfile` | Multi-target build (`middleware`, `middleware-mini`, `smart-qdrant-mcp`, `smart-embedder-cpu`, `smart-embedder-gpu`, plus non-network-facing `*-init-*` prep containers per hardware profile). `compose.yml` also defines the optional `qdrant` profile (`qdrant-init`, `qdrant`, image `qdrant/qdrant:v1.20.0`), started only under `QDRANT_BUNDLED=true`, and the `mini` profile's one-shot `middleware-init-mini`, which downloads the pinned model into the `middleware-mini-model` volume. |
 | `compose.embedder-private.yml` | One-purpose overlay the launchers add when `EXPOSE_SMART_EMBEDDER_PORT=false`; withdraws the host port publish with `ports: !reset []` (a plain `ports: []` would concatenate, not replace). |
@@ -67,7 +67,8 @@ truth for its subject; none repeats another.
 |---|---|
 | How do I build/start/stop the stack? Which flag does what? | [`scripts/README.md`](scripts/README.md) |
 | What can the REST API do? Endpoints, filters, ingest, export, config. | [`middleware-qdrant-manager/README.md`](middleware-qdrant-manager/README.md) |
-| Embedding/reranking behaviour, model profiles, autotuner, metrics. | [`server-embedder-reranker/README.md`](server-embedder-reranker/README.md) |
+| Smart Embedder profiles (`basic`, `advanced`), reranking, autotuner, metrics. | [`server-embedder-reranker/README.md`](server-embedder-reranker/README.md) |
+| CPU-only `mini` profile, model preparation and rollback, BM25 and inference scheduling. | [Middleware README — Under the mini profile](middleware-qdrant-manager/README.md#under-the-mini-profile) |
 | MCP tools, confirmation gates, resources, prompts. | [`smart-qdrant-mcp-server/README.md`](smart-qdrant-mcp-server/README.md) |
 | The client-side skill: what an agent is told about those tools. | [`smart-skill/README.md`](smart-skill/README.md), with [`SKILL.md`](smart-skill/smart-qdrant-mcp/SKILL.md), [`references/reference.md`](smart-skill/smart-qdrant-mcp/references/reference.md) and [`references/playbooks.md`](smart-skill/smart-qdrant-mcp/references/playbooks.md) |
 | Educational browser guides: startup, `.env`, console workflow, architecture, hybrid search, embedding models. | [`guide/README.md`](guide/README.md) |
@@ -291,9 +292,9 @@ an exit code, so read its output rather than `$LASTEXITCODE`.
   embedding profile. A profile switch must report existing collections as
   incompatible rather than mixing vector spaces silently. The payload fields
   `text` and `source_id` are service-owned and cannot be cleared.
-- A background health probe polls Qdrant + Smart Embedder every
-  `HEALTH_PROBE_INTERVAL` seconds; `/readyz` reflects the cached state rather than
-  probing per request.
+- A background probe checks Qdrant and the active embedding backend every
+  `HEALTH_PROBE_INTERVAL` seconds. Under `mini` it checks the local model and
+  Qdrant's version. `/readyz` reports the cached result.
 - Vector reindex (`services/vector_reindex.py`) is a
   pausable/resumable/cancelable background job with durable batch-boundary
   checkpoints; an active job rejects collection/point mutations that could
@@ -364,10 +365,10 @@ an exit code, so read its output rather than `$LASTEXITCODE`.
 - Destructive tools make **zero HTTP calls** when their `confirm` value is
   missing or does not match the target exactly (case- and
   whitespace-sensitive).
-- It accepts no path, filename or file content from the caller: staging a
-  corpus file under `middleware-qdrant-manager/data/` is an operator step
-  outside MCP — see `smart-qdrant-mcp-server/docs/ingest-patterns.md`. The one
-  write it can cause is `qdrant_export_collection`, which asks the middleware
+- `qdrant_ingest_file` accepts a path relative to the middleware's data root.
+  The operator stages the file there first. See
+  [ingest patterns](smart-qdrant-mcp-server/docs/ingest-patterns.md).
+  `qdrant_export_collection` is the only tool that asks the middleware
   to write a whole-collection dump under `middleware-qdrant-manager/exports/`
   at a filename the middleware derives itself.
 - A tool rename or re-parameterisation must also update
@@ -394,8 +395,9 @@ an exit code, so read its output rather than `$LASTEXITCODE`.
   `@`-prefixed label. An empty list is a valid unauthenticated configuration
   only with that service's `*_ALLOW_UNAUTHENTICATED_LOCAL=true`.
   `scripts/verify_token_config.py` enforces the cross-service half; each
-  service enforces what it can see. `QDRANT_API_KEY` joins that pairwise check
-  as the bundled Qdrant's ACL.
+  service enforces what it can see. Under `mini` the preflight skips Smart
+  Embedder's tokens. A configured `QDRANT_API_KEY` joins the pairwise check
+  for either an external or a bundled Qdrant.
 - Four launcher-only switches in `.env` shape which containers run; no service
   reads them, and a bare `docker compose up` ignores all four: `EMBEDDER_ONLY`,
   `MCP_SERVER_ENABLED` (`--scale smart-qdrant-mcp=0`),
@@ -496,7 +498,7 @@ the change crosses a boundary:
 | Python behaviour in one service | That service's focused pytest/unittest tests, then `ruff check` on the touched service. |
 | REST endpoint, schema, auth, ingest, query, or retry | Middleware tests plus the MCP suite if `tool_map.py` or a shared contract is affected. |
 | MCP tool, resource, prompt, or parameter | MCP tests and the matching `smart-skill/` reference/playbook update. |
-| Launcher, `.env.example`, Compose, port, volume, profile, or security | `py -m pytest scripts -q`, both CPU/GPU Compose config checks, and the relevant Docker validation. |
+| Launcher, `.env.example`, Compose, port, volume, profile, or security | `py -m pytest scripts -q`, the CPU, GPU and mini Compose config checks in [Full verification pass](#full-verification-pass), and the relevant Docker validation. |
 | Frontend source or console behaviour | Rebuild the middleware image, run `npm run test:unit` and the intercepted Playwright specs, and run the destructive live suite only after reading its README. |
 | Any of the twelve [copied documents](#copied-documents) | Re-copy into `smart_qdrant_mcp/resources/docs/` in the same commit, then `py -m pytest smart-qdrant-mcp-server/tests/test_resources_docs.py -q`. |
 | Dependency pin or model revision | Rebuild the affected image, regenerate the matching lock from the verified image, run `py scripts\verify_dependencies.py` (network; audits the lock against OSV), and repeat both CPU and GPU smoke coverage where applicable. The `mini` model pin is `MINI_DENSE_REVISION` in `middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py`; its smoke is a CPU mini run (`up cpu mini`). |
@@ -554,7 +556,7 @@ pass.
   address for that service, and off loopback every middleware monitoring route
   except `/livez` requires the token. OAuth URLs require HTTPS except on
   explicit loopback hosts.
-- **Keep the three ACLs pairwise disjoint** — see [Cross-cutting](#cross-cutting).
+- **Keep the effective ACLs pairwise disjoint** — see [Cross-cutting](#cross-cutting).
   `scripts/verify_token_config.py` refuses to start the stack on an overlap.
 - **Introduce configuration in `.env.example`, never in a local `.env`.** Never
   commit `.env`, tokens, model caches, or generated runtime artifacts.

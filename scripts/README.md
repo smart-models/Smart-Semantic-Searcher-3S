@@ -147,7 +147,7 @@ startup and GPU selection follow the local discovery rules below.
 | Pull | `... pull [cpu\|gpu\|auto]` | same | Fetches the images this stack does not build itself. See the note under *Recipes*. |
 | Restart | `... restart [cpu\|gpu]` | same | Restarts the running services without rebuilding. |
 | Config | `... config [cpu\|gpu\|auto]` | same | Prints the fully resolved Compose configuration, **credentials redacted**. |
-| Endpoints | `... urls` | same | Prints the published endpoints and each service's authentication state. Quotes no token. |
+| Endpoints | `... urls [cpu\|gpu] [basic\|advanced\|mini]` | same | Prints endpoints and authentication for the requested configuration. Pass the same profiles used for `up` if they override `.env`. |
 | Status | `... status [cpu\|gpu]` | same | `docker compose ps` for the stack's services. |
 | Logs | `... logs [cpu\|gpu]` | same | Container logs. Follows by default; see `-Tail` / `--tail`. |
 | Stop | `... down` | same | Stops and removes the containers. Named volumes survive unless you ask otherwise. |
@@ -300,7 +300,7 @@ in `.env` and `up cpu`; the command-line word beats `.env` as usual, so `.env`
 | `restart` | Restarts the bundled Qdrant if there is one, the middleware, and `smart-qdrant-mcp` unless `MCP_SERVER_ENABLED=false`. Never a `smart-embedder-*` service. |
 | `urls` and the end of `up` | No Smart Embedder line. |
 | `verify` | The Smart Embedder's ACL joins no check. Values left in `SMART_EMBEDDER_API_TOKENS` or `SMART_EMBEDDER_CLIENT_TOKEN` earn the warning `SMART_EMBEDDER_* tokens are ignored under the mini profile`, which never quotes them. |
-| `gpu` hardware, or a GPU selector (`--gpu-device` / `-GpuDevice`) | Refused: `The mini profile runs on cpu only; use 'up cpu mini'.` `STACK_PROFILE=gpu` in `.env` is refused the same way, so set `cpu` there or name it on the command line. `verify` and `urls` take no hardware word, so for them only the `.env` fix works: set `STACK_PROFILE=cpu`. A persistent `STACK_GPU_DEVICE` is ignored, as under `cpu`. |
+| `gpu` hardware, or a GPU selector (`--gpu-device` / `-GpuDevice`) | Refused: `The mini profile runs on cpu only; use 'up cpu mini'.` Use `up cpu mini` and `urls cpu mini` to override `STACK_PROFILE=gpu`. For `verify`, set `STACK_PROFILE=cpu` in `.env`. A persistent `STACK_GPU_DEVICE` is ignored, as under `cpu`. |
 | `auto` hardware | `up auto mini` resolves to `cpu` and says `auto resolved to cpu for the mini profile`. The NVIDIA query still runs; its result is not used. |
 | `EMBEDDER_ONLY=true` (`--embedder-only` / `-EmbedderOnly`) | Refused: `EMBEDDER_ONLY=true has no embedder to keep under the mini profile.` |
 | A forced calibration (`--force-autotune` / `-ForceAutotune`) | Refused: `--force-autotune has no Smart Embedder to prepare under the mini profile.` |
@@ -689,8 +689,8 @@ also refuses that key when it equals one of the three services' tokens.
 **`The mini profile runs on cpu only; use 'up cpu mini'.`** The `mini` model
 profile was combined with `gpu` hardware or a GPU selector — on the command
 line, or through `STACK_PROFILE=gpu` in `.env`. Use `up cpu mini`, or set
-`STACK_PROFILE=cpu`; `verify` and `urls` take no hardware word, so for them
-only the `.env` fix works. The sibling refusal `EMBEDDER_ONLY=true has no embedder to
+`STACK_PROFILE=cpu` in `.env` for `verify`. Use `urls cpu mini` to inspect
+the same CLI override. The sibling refusal `EMBEDDER_ONLY=true has no embedder to
 keep under the mini profile.` means the same `.env` also asks for an
 embedder-only stack: set `EMBEDDER_ONLY=false`, or pick `basic` or `advanced`.
 The warning `SMART_EMBEDDER_* tokens are ignored under the mini profile` is not

@@ -7,25 +7,25 @@
 ## 💡 What is it?
 
 **Smart Semantic Searcher (3S)** aims to be the shortest path to a hybrid-search
-stack that runs on hardware you already own. Embedding, sparse lexical scoring
-and reranking happen on your machine rather than behind a hosted inference API:
-a laptop CPU is enough, a single consumer NVIDIA card makes it faster.
+stack that runs on hardware you already own. A laptop CPU is enough to index
+and search your documents locally. A single consumer NVIDIA card can speed
+up embedding and reranking.
 
 Concretely, it is an easy and efficient front door to **Qdrant hybrid search
-plus reranking**: dense vectors catch meaning, sparse lexical matching catches
-the exact term the dense model glossed over, Qdrant fuses the two into one
-candidate list, and a cross-encoder — which reads query and passage together
-instead of comparing two finished vectors — re-scores the top of that list.
+with optional reranking**. Dense vectors catch meaning, sparse lexical matching
+catches the exact term the dense model glossed over, and Qdrant fuses the two
+into one candidate list. With reranking enabled, a cross-encoder reads the
+query and each shortlisted passage together to re-score the top of that list.
 That combination is what separates a search that finds the right paragraph from
 one that finds a vaguely related page — and running it should cost you one
 command rather than a cloud contract.
 
 **Running well on consumer-grade hardware is a design constraint, not a side
 effect.** The models are small on purpose — 0.6B-class embedders and rerankers,
-not 7B ones — and only one service in the stack loads a model at all. A
-pre-start autotuner then probes the machine it actually finds and calibrates
-batch sizes and precision to it, so the stack tunes itself to your hardware
-instead of assuming a datacenter.
+not 7B ones — and only one service in the stack loads a model at all. With
+the basic and advanced profiles, a pre-start autotuner probes the machine
+and calibrates batch sizes and precision to it, so the stack tunes itself
+to your hardware instead of assuming a datacenter.
 
 **Your data stays on your machine — that is the reason this project exists.**
 No inference call goes out to a hosted AI API, the way AI features are usually
@@ -77,11 +77,12 @@ make a cloud-hosted agent private.
 * **Tailor the deployment to your needs.** The stack is composable — the MCP
   server, the web console, the API docs and the embedder's own network
   port are each a switch, so you run only the modules you use and nothing
-  unused stays reachable. Even the models are swappable: two profiles — basic
-  and advanced — replace the whole embedding and reranking set behind the same
-  API, a restart rather than a client rewrite. Collections remember the
-  profile that created them and refuse to mix two vector spaces silently; a
-  reindex job carries them across.
+  unused stays reachable. All three model profiles use the same search API.
+  With `basic` and `advanced`, Smart Embedder handles embedding and reranking.
+  With `mini`, the middleware runs a small Qwen model on CPU, Qdrant handles
+  keyword matching with BM25, and you get the fused results without a reranker.
+  Collections remember the profile that created them. A reindex job carries
+  them across when you switch.
 
 ## 🚀 How do I start?
 
@@ -97,6 +98,10 @@ copied from `.env.example` and reviewed. Then one command:
 otherwise — and the first run downloads the models, so it is slower than
 every run after. When it finishes, the middleware answers on
 `http://127.0.0.1:6336` with the web console already on it.
+
+For the lighter CPU-only setup, use `up cpu mini` in either command above.
+Mini needs Qdrant 1.19.0 or newer. The bundled version qualifies.
+The [mini walkthrough](guide/cli.html#mini) shows the first run in both shells.
 
 `down` stops it again, `logs` follows it, `status` shows what is running —
 [`cli.html`](guide/cli.html) covers the rest.
@@ -138,8 +143,9 @@ needed:
 * [`hybrid-search-rerank.html`](guide/hybrid-search-rerank.html) — what hybrid
   search and reranking actually do.
 * [`embedding-models.html`](guide/embedding-models.html) — the models behind each
-  profile: basic BGE and advanced Qwen + MILCO, their Hugging Face sources,
-  and why ColBERT stays out of the search.
+  profile — BGE for basic, Qwen + MILCO for advanced, and Qwen with Qdrant BM25
+  for mini — along with their model sources and why ColBERT stays out of
+  the search.
 
 ## 🤝 How can I contribute?
 

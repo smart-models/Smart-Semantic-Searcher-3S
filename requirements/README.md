@@ -53,8 +53,10 @@ lock each target installs. Requirement `-r` includes, wheel-index options and
 environment markers are functional inputs; preserve them deliberately. Python
 lint/test policy is in [pyproject.toml](../pyproject.toml). Frontend dependencies
 belong to [frontend/package.json](../middleware-qdrant-manager/frontend/package.json),
-and model revisions to
+and Smart Embedder model revisions to
 [model_revisions.py](../server-embedder-reranker/model_revisions.py).
+The middleware owns the mini model pin in
+[inprocess/profile.py](../middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py).
 
 ## Behaviour contracts
 

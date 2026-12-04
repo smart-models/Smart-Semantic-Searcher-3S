@@ -165,7 +165,7 @@ Interactive API docs (when `EXPOSE_MIDDLEWARE_SWAGGER=true`):
 | Method | Path | Description |
 |---|---|---|
 | GET | `/livez` | Liveness probe — is this process alive? |
-| GET | `/readyz` | Readiness probe — are Qdrant and Smart Embedder reachable? |
+| GET | `/readyz` | Cached readiness of Qdrant and the active embedding backend. |
 | GET | `/health` | Combined dependency health check |
 | GET | `/stats` | Uptime and request counters |
 | GET | `/metrics` | Prometheus metrics |
@@ -406,9 +406,7 @@ POST /query/search
 {
   "query": "what is retrieval augmented generation?",
   "collection_name": "my-docs",
-  "limit": 5,
-  "rerank": true,
-  "rerank_top_k": 20
+  "limit": 5
 }
 ```
 
@@ -418,7 +416,7 @@ POST /query/search
 | `collection_name` | env default | Target collection |
 | `limit` | 10 | Number of results to return |
 | `candidate_limit` | 50 | How many candidates to retrieve before fusion/rerank |
-| `rerank` | `true` | Enable cross-encoder reranking |
+| `rerank` | `QUERY_DEFAULT_RERANK` (shipped `true`), always `false` under `mini` | Enable cross-encoder reranking. Under `mini`, omit this field or send `false`. |
 | `rerank_top_k` | 20 | Number of candidates fed to the reranker |
 | `rerank_normalize` | `true` | Ask Smart Embedder to normalize reranker scores |
 | `fusion` | `rrf` | Fusion method: `rrf` or `dbsf` |
@@ -574,7 +572,7 @@ authoritative ranges live in `.env.example` and are enforced by
 | `QUERY_MAX_LIMIT` | `50` | Maximum returned hits per request. |
 | `QUERY_DEFAULT_CANDIDATE_LIMIT` | `50` | Default candidates retrieved by each hybrid query. |
 | `QUERY_MAX_CANDIDATE_LIMIT` | `200` | Maximum candidate pool. |
-| `QUERY_DEFAULT_RERANK` | `true` | Enable reranking by default. |
+| `QUERY_DEFAULT_RERANK` | `true` | Default for profiles with a reranker. |
 | `QUERY_DEFAULT_RERANK_TOP_K` | `20` | Default candidates sent to the reranker. |
 | `QUERY_MAX_RERANK_TOP_K` | `200` | Maximum rerank window. |
 | `QUERY_RERANK_MAX_CHARS` | `1000` | Maximum payload-text characters per rerank passage; `0` disables truncation. |
@@ -625,7 +623,7 @@ collections — the schema check starts reporting those as divergent instead.
 | `DENSE_FLOAT16` | `true` | Store dense values as float16. |
 | `SPARSE_ON_DISK` | `true` | Store sparse vectors on disk. |
 | `SPARSE_FULL_SCAN_THRESHOLD` | `20000` | Number of sparse vectors below which Qdrant prefers a full scan; not a KB threshold. |
-| `SPARSE_IDF` | `true` | Apply IDF weighting to sparse scoring. |
+| `SPARSE_IDF` | `true` | Apply IDF weighting to sparse scoring. Always enabled under `mini`. |
 | `QUANTIZATION_ENABLED` | `true` | Scalar-quantize the dense vectors. |
 | `QUANTIZATION_ALWAYS_RAM` | `true` | Keep the quantized dense vectors in RAM. |
 | `INDEXING_THRESHOLD` | `20000` | Vector-data size threshold in KB above which the optimizer builds an index. |
@@ -648,8 +646,8 @@ These hold regardless of configuration.
 - **Embed before write** — ingest and upsert paths finish embedding before
   their first write; a failed embedding call leaves stored data untouched.
 - **A search is embedded as a query, stored text as a document** —
-  `/query/search` asks Smart Embedder for `input_type: "query"`, so the
-  `advanced` profile's dense model receives its query prompt; ingest, upsert
+  `/query/search` passes `input_type: "query"` to the active backend, so the
+  dense model receives its query prompt under `advanced` and `mini`. Ingest, upsert
   and reindex send no type and embed the text as is. Only the query vector
   changes: stored vectors and the embedding-contract fingerprint do not.
 - **Ingest is bounded by chunk count, not by bytes.** Because embedding
@@ -662,17 +660,18 @@ These hold regardless of configuration.
   `INGEST_MAX_FILE_BYTES` bounds a different thing — how much JSON the service
   will parse — and a file well under it, full of small chunks, can still be far
   too many points. Raise `INGEST_MAX_CHUNKS` only together with the
-  middleware's `mem_limit` in `compose.yml`; the container's ceiling is 1 GiB
-  as shipped, and exceeding it is an OOM kill the caller sees as a dropped
-  connection rather than an error.
+  middleware's `mem_limit`. The shipped ceiling is 1 GiB in `compose.yml`
+  and 4 GiB under `compose.mini.yml`. An OOM kill drops the connection before
+  the caller receives an error response.
 - **`replace_source`** — when `true`, old points for the same `source_id` that
   are not in the new batch are pruned only after every new batch's original
   `wait=true` upload is durable. No second payload/vector upload is needed. It
   uses the configured `source_id_type` for both its Qdrant predicate and index,
   including exact ranges for float and datetime.
-- **Background health probe** — Qdrant and Smart Embedder are checked every
-  `HEALTH_PROBE_INTERVAL` seconds; `/readyz` returns 200 only while both cached
-  states are reachable, and 503 otherwise.
+- **Background health probe** — every `HEALTH_PROBE_INTERVAL` seconds the
+  middleware checks Qdrant and its embedding backend. Under `mini` it checks
+  the local model state and Qdrant version. `/readyz` returns 200 when both
+  dependencies are ready, and 503 otherwise.
 - **HTTP timeout ownership** — before returning 504, the timeout layer cancels
   and awaits the request handler so it cannot start a later mutation. Completed
   writes are not rolled back, and durable background reindex jobs retain their
@@ -769,23 +768,20 @@ above still holds; these rules change or add to it.
 - **A model update never touches the revision in use.** Each revision has
   its own directory, so an interrupted download leaves the previous one
   intact. Once a revision is complete, the init container keeps it and the
-  revision active before it, and deletes the rest: going back one revision
-  needs no network. The middleware mounts the volume read-only, so the init
+  previous revision recorded by the init container, and deletes the rest.
+  Going back one revision needs no network. The middleware mounts the volume read-only, so the init
   container cannot tell whether the new revision later loads; after two
   revision changes in a row, the oldest is gone even if the newest never
   loaded.
-- **The middleware accepts no connection until the model is loaded.** ONNX
-  Runtime holds the interpreter lock while it creates its session, so the load
-  cannot run beside the event loop: the port stays closed for about 15-20
-  seconds from a local SSD volume and longer on slow storage (a first run over
-  a Windows bind mount took 116 seconds), and `/livez` does not answer in that
-  window. `compose.mini.yml` therefore gives the middleware's healthcheck
-  `start_period: 180s`. `/readyz` is 503 afterwards only if the load failed or
-  the Qdrant version is not known to support BM25. Under `mini` its body adds
+- **Model loading can delay the first probe.** ONNX Runtime can hold the
+  interpreter lock during session creation. The port took about 15–20 seconds
+  to open from a local SSD volume and 116 seconds over a Windows bind mount.
+  `compose.mini.yml` gives the middleware healthcheck a 180-second start period.
+  Once the port opens, `/readyz` can still return 503 until the probe sees the
+  model ready and a reachable Qdrant with the required BM25 support. Its body adds
   `embedder_detail` and `rerank_available: false`; the standard body is
   unchanged. `embedder_detail` is `null` once ready, otherwise one of
-  `"loading"` (transient and rarely visible, since the port opens only after
-  the load), the load error (for example `"model not prepared: run the middleware-init-mini
+  `"loading"`, the load error (for example `"model not prepared: run the middleware-init-mini
   container"`), `"Qdrant <version> is older than 1.19.0: server-side BM25 is
   unavailable"` or `"Qdrant version could not be read: server-side BM25 needs
   1.19.0 or later"`. ONNX Runtime logs a harmless GPU device-discovery
@@ -855,8 +851,8 @@ above still holds; these rules change or add to it.
   without authentication — `MIDDLEWARE_BIND_HOST` accepts only loopback or an
   RFC1918 address, and off loopback it requires a token.
 - Rerank, or use ColBERT, under `mini`: it has neither. Its BM25 is
-  language-neutral and does not stem, so a search for "rotate" does not match
-  "rotating".
+  language-neutral and does not stem, so the sparse branch treats "rotate"
+  and "rotating" as distinct terms. The dense branch can still match by meaning.
 - Have the `mini` dense model read past the first 1024 tokens of a chunk
   (`advanced` reads 32768 on GPU, 2048 on CPU). Its BM25 side still reads the full text, so a
   long chunk is found by all its words but represented in meaning by its head
@@ -870,7 +866,7 @@ above still holds; these rules change or add to it.
 | Directory | Mount | Used by |
 |---|---|---|
 | `data/` | read-only | `POST /points/ingest`. Paths escaping it are rejected with HTTP 400. Place JSON chunk files here before ingesting. |
-| `exports/` | read-write (`EXPORT_DATA_ROOT`) | `POST /points/export`. The service derives the filename itself from the collection name and a timestamp; no path, filename or content the caller supplies ever reaches either mount. |
+| `exports/` | read-write (`EXPORT_DATA_ROOT`) | `POST /points/export`. The service chooses the output filename and writes the collection's stored payloads there. |
 
 ## Recipes
 
@@ -888,7 +884,7 @@ The stack listens on loopback port 6336 and includes a health check against
 `/livez`. Use the `gpu` profile only on NVIDIA hosts. The full launcher
 reference is [`../scripts/README.md`](../scripts/README.md).
 
-**Install dependencies for a native run:**
+**Install dependencies for a native run with Smart Embedder:**
 
 ```bash
 python3 -m pip install -r requirements/middleware.txt
@@ -965,7 +961,7 @@ it is destructive against `e2e_`-prefixed collections.
 | `503` on every protected route | `/readyz` is false: a dependency is unreachable in the cached probe. | `GET /health` for which one; under `mini`, also `GET /readyz` for its `embedder_detail`. |
 | `422` with `code: "rerank_unavailable"` | `mini` only: a search sent `"rerank": true`, and there is no reranker. | Omit `rerank` or set it to `false`. |
 | `422` with `code: "sparse_idf_required"` | `mini` only: a create or a schema-toggle update sent `sparse_idf: false`; Qdrant's BM25 needs the IDF modifier. | Send `sparse_idf: true`. |
-| `503` with `code: "embedder_loading"` | `mini` only: a request reached the in-process embedder while its model was still loading. Rarely seen: the port opens only after the load, and the readiness gate answers first with `dependencies_unavailable`. | Wait until `/readyz` answers 200. |
+| `503` with `code: "embedder_loading"` | `mini` only: a request reached the in-process embedder while its model was loading. The readiness gate normally answers first with `dependencies_unavailable`. | Wait until `/readyz` answers 200. |
 | `503` with `code: "embedder_unavailable"` | `mini` only: the in-process model failed to load, most often with `model not prepared: run the middleware-init-mini container`. Not retryable. | Rerun `up cpu mini`, which runs `middleware-init-mini` first, and read that container's logs. |
 | `/readyz` `embedder_detail` says Qdrant is older than 1.19.0, or that its version could not be read | `mini` only: server-side BM25 needs Qdrant 1.19.0 or later. | Upgrade Qdrant, or use the bundled one (`QDRANT_BUNDLED=true`). |
 | `409` "Collection vectors are being regenerated" | A reindex job is pending on the collection. | Poll `GET .../reindex`, or cancel it. |
