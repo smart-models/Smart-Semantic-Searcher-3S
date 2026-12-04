@@ -34,6 +34,14 @@ log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/query", tags=["QUERY"])
 
+RERANK_UNAVAILABLE_DETAIL = {
+    "code": "rerank_unavailable",
+    "message": (
+        "Reranking is not available in the mini profile. "
+        "Omit rerank or set it to false."
+    ),
+}
+
 
 @router.post("/search", response_model=QueryResponse)
 async def search(
@@ -48,6 +56,10 @@ async def search(
     Embeds the query, runs server-side RRF/DBSF fusion in Qdrant, and — when
     ``rerank`` is set — reorders the top candidates via the Smart Embedder reranker.
     """
+    # Before defaults: an explicit ``rerank: true`` is refused, while an omitted
+    # flag resolves to False through ``effective_default_rerank``.
+    if request.rerank and not settings.rerank_available:
+        raise HTTPException(status_code=422, detail=RERANK_UNAVAILABLE_DETAIL)
     try:
         request = request.apply_defaults(settings)
         fusion_query = _build_fusion_query(request)

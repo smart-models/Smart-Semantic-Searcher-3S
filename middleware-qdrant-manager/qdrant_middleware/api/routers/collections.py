@@ -147,6 +147,15 @@ class SchemaToggleUpdateOptions(BaseModel):
         return self
 
 
+SPARSE_IDF_REQUIRED_DETAIL = {
+    "code": "sparse_idf_required",
+    "message": (
+        "The mini profile computes BM25 in Qdrant, which needs the IDF modifier. "
+        "Set sparse_idf to true."
+    ),
+}
+
+
 class OperationResponse(BaseModel):
     """Response for a create/verify operation, including the resulting report."""
 
@@ -170,6 +179,14 @@ class CollectionListResponse(BaseModel):
     ok: bool = True
     collections: list[str]
     count: int
+
+
+def _require_sparse_idf(
+    options: CollectionOptions | SchemaToggleUpdateOptions, settings: Settings
+) -> None:
+    """Refuse ``sparse_idf=false`` where Qdrant computes BM25 (mini profile)."""
+    if options.sparse_idf is False and settings.embedding_backend == "inprocess":
+        raise HTTPException(status_code=422, detail=SPARSE_IDF_REQUIRED_DETAIL)
 
 
 def _schema_from_options(
@@ -406,6 +423,7 @@ async def create_collection_endpoint(
     ``recreate=true`` requires ``confirm_recreate`` to equal the collection
     name. Existing collections with non-repairable schema drift yield a 409.
     """
+    _require_sparse_idf(request, settings)
     collection_name = _resolve_collection(request.collection_name, settings)
     http_request.state.log_collection = collection_name
     if request.recreate and request.confirm_recreate != collection_name:
@@ -504,6 +522,7 @@ async def update_collection_schema_toggles_endpoint(
     manager: Annotated[VectorReindexManager, Depends(get_vector_reindex_manager)],
 ):
     """Update mutable collection schema toggles without recreating the collection."""
+    _require_sparse_idf(request, settings)
     collection_name = _resolve_collection(collection_name, settings)
     schema = _schema_from_options(request)
     try:
