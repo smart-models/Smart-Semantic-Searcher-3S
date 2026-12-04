@@ -16,7 +16,7 @@ import math
 from dataclasses import dataclass
 import httpx
 from fastapi import HTTPException
-from qdrant_client.models import SparseVector
+from qdrant_client.models import Document, SparseVector
 
 from qdrant_middleware.clients.retry import (
     RETRYABLE_HTTP_STATUS,
@@ -89,10 +89,14 @@ def _passthrough_detail(error: "_EmbedderHTTPError"):
 
 @dataclass
 class EmbeddingResult:
-    """A single text's embeddings: a dense vector and a Qdrant sparse vector."""
+    """A single text's embeddings: a dense vector and the sparse side.
+
+    ``sparse`` is a Qdrant sparse vector, or a ``Document`` that Qdrant turns
+    into a sparse vector itself (the mini profile's BM25).
+    """
 
     dense: list[float]
-    sparse: SparseVector
+    sparse: SparseVector | Document
     contract_fingerprint: str | None = None
     dense_model_name: str | None = None
     sparse_model_name: str | None = None
