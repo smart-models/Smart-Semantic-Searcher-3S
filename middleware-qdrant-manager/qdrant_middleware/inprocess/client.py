@@ -140,6 +140,7 @@ class InProcessEmbedder:
         """Check the marker, then build the model in a worker thread."""
         try:
             if read_marker(self._model_dir) != MINI_DENSE_REVISION:
+                logger.warning(NOT_PREPARED_MESSAGE)
                 self._load_error = NOT_PREPARED_MESSAGE
                 return
             model = await anyio.to_thread.run_sync(

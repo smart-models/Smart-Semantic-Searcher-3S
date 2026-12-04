@@ -305,6 +305,36 @@ def test_readiness_names_the_in_process_embedder_for_the_inprocess_backend(tmp_p
     assert "in-process embedder" in exc.value.detail["message"]
 
 
+def test_readiness_message_carries_the_embedder_detail_for_the_inprocess_backend(
+    tmp_path,
+):
+    request = _readiness_request(_settings("inprocess", tmp_path))
+    request.app.state.health_probe.embedder_detail = (
+        "Qdrant 1.14.0 is older than 1.15.2: server-side BM25 is unavailable"
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        require_operational_readiness(request)
+
+    assert exc.value.detail["message"] == (
+        "Operations are disabled until Qdrant and in-process embedder are both "
+        "reachable. Embedder detail: Qdrant 1.14.0 is older than 1.15.2: "
+        "server-side BM25 is unavailable"
+    )
+
+
+def test_readiness_message_ignores_the_embedder_detail_for_the_standard_backend():
+    request = _readiness_request(_settings("smart-embedder"))
+    request.app.state.health_probe.embedder_detail = "loading"
+
+    with pytest.raises(HTTPException) as exc:
+        require_operational_readiness(request)
+
+    assert exc.value.detail["message"] == (
+        "Operations are disabled until Qdrant and Smart Embedder are both reachable."
+    )
+
+
 def test_readiness_message_is_unchanged_for_the_standard_backend():
     request = _readiness_request(_settings("smart-embedder"))
 

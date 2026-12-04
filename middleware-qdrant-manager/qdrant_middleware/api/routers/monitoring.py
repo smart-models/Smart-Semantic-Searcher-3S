@@ -86,17 +86,23 @@ async def health_check(request: Request):
         }
     qdrant_reachable = bool(getattr(probe, "reachable", False))
     embedder_reachable = bool(getattr(probe, "embedder_reachable", False))
+    in_process = settings.embedding_backend == "inprocess"
     unavailable = []
     if not qdrant_reachable:
         unavailable.append("Qdrant")
     if not embedder_reachable:
-        unavailable.append("Smart Embedder")
+        unavailable.append("in-process embedder" if in_process else "Smart Embedder")
+    detail = f"{' and '.join(unavailable)} unreachable."
+    # Under mini the probe says why; the standard detail stays as it was.
+    reason = getattr(probe, "embedder_detail", None) if in_process else None
+    if reason:
+        detail = f"{detail} Embedder detail: {reason}"
     return JSONResponse(
         status_code=503,
         content={
             "status": "unhealthy",
             "qdrant": "reachable" if qdrant_reachable else "unreachable",
-            "detail": f"{' and '.join(unavailable)} unreachable.",
+            "detail": detail,
             **_embedder_fields(probe),
         },
     )

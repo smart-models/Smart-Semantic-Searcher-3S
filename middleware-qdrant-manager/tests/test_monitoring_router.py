@@ -126,6 +126,69 @@ def test_health_reports_embedder_unreachable():
     assert "embedder_models" not in body
 
 
+def _unhealthy_body(backend, **probe_attrs):
+    """Return the 503 /health body for ``backend`` with the given probe state."""
+    settings = Settings(
+        _env_file=None,
+        QDRANT_API_HOST="127.0.0.1",
+        MIDDLEWARE_API_TOKENS="",
+        MIDDLEWARE_ALLOW_UNAUTHENTICATED_LOCAL=True,
+        EMBEDDING_BACKEND=backend,
+    )
+    app = create_app(settings)
+    app.state.health_probe = _probe(collections=0, **probe_attrs)
+
+    response = TestClient(app).get("/health")
+
+    assert response.status_code == 503
+    return response.json()
+
+
+def test_health_detail_names_smart_embedder_for_the_standard_backend():
+    body = _unhealthy_body("smart-embedder", reachable=True, embedder_reachable=False)
+
+    assert body["detail"] == "Smart Embedder unreachable."
+
+
+def test_health_detail_names_both_services_for_the_standard_backend():
+    body = _unhealthy_body("smart-embedder", reachable=False, embedder_reachable=False)
+
+    assert body["detail"] == "Qdrant and Smart Embedder unreachable."
+
+
+def test_health_detail_ignores_embedder_detail_for_the_standard_backend():
+    body = _unhealthy_body(
+        "smart-embedder",
+        reachable=True,
+        embedder_reachable=False,
+        embedder_detail="loading",
+    )
+
+    assert body["detail"] == "Smart Embedder unreachable."
+
+
+def test_health_detail_names_the_in_process_embedder_and_its_reason():
+    body = _unhealthy_body(
+        "inprocess",
+        reachable=True,
+        embedder_reachable=False,
+        embedder_detail="loading",
+    )
+
+    assert body["detail"] == (
+        "in-process embedder unreachable. Embedder detail: loading"
+    )
+    assert "Smart Embedder" not in body["detail"]
+
+
+def test_health_detail_for_the_in_process_embedder_without_a_reason():
+    body = _unhealthy_body(
+        "inprocess", reachable=False, embedder_reachable=False, embedder_detail=None
+    )
+
+    assert body["detail"] == "Qdrant and in-process embedder unreachable."
+
+
 def test_readyz_requires_qdrant_and_embedder():
     settings = Settings(
         QDRANT_API_HOST="127.0.0.1",

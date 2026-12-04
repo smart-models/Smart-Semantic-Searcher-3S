@@ -194,14 +194,18 @@ def require_operational_readiness(request: Request) -> None:
         unavailable.append("Qdrant")
     if not embedder_reachable:
         unavailable.append(embedder_name)
+    message = (
+        f"Operations are disabled until Qdrant and {embedder_name} are both reachable."
+    )
+    # Under mini the probe says why; the standard message stays as it was.
+    reason = getattr(probe, "embedder_detail", None)
+    if reason and _uses_inprocess_backend(request.app):
+        message = f"{message} Embedder detail: {reason}"
     raise HTTPException(
         status_code=503,
         detail={
             "code": "dependencies_unavailable",
-            "message": (
-                f"Operations are disabled until Qdrant and {embedder_name} "
-                "are both reachable."
-            ),
+            "message": message,
             "unavailable": unavailable,
         },
     )

@@ -190,7 +190,7 @@ async def test_embed_while_loading_is_503_embedder_loading(tmp_path):
     assert embedder.ready is False  # close drops the model
 
 
-async def test_missing_marker_reports_model_not_prepared(tmp_path):
+async def test_missing_marker_reports_model_not_prepared(tmp_path, caplog):
     calls = []
     embedder = InProcessEmbedder(
         _settings(tmp_path),
@@ -203,6 +203,10 @@ async def test_missing_marker_reports_model_not_prepared(tmp_path):
     assert embedder.ready is False
     assert embedder.load_error == NOT_PREPARED
     assert "middleware-init-mini" in embedder.load_error
+    assert any(
+        record.levelname == "WARNING" and record.getMessage() == NOT_PREPARED
+        for record in caplog.records
+    )
     assert calls == []
     with pytest.raises(HTTPException) as info:
         await embedder.embed(["x"])
