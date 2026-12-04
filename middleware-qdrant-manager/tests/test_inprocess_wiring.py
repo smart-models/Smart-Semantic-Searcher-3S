@@ -334,6 +334,8 @@ from qdrant_middleware.core.config import Settings
 from qdrant_middleware.main import create_app
 
 settings = Settings(
+    _env_file=None,
+    EMBEDDING_BACKEND="smart-embedder",
     QDRANT_API_HOST="127.0.0.1",
     MIDDLEWARE_API_TOKENS="",
     MIDDLEWARE_ALLOW_UNAUTHENTICATED_LOCAL=True,
