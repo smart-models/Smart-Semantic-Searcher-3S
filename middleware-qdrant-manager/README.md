@@ -760,11 +760,19 @@ above still holds; these rules change or add to it.
   That keeps digits, needs no language, and does not stem. Qdrant 1.15.2 or
   later is required; the bundled image is v1.20.0.
 - **The model is prepared once, then read offline.** The one-shot
-  `middleware-init-mini` container downloads the pinned files into the
-  `middleware-mini-model` volume and writes the marker
-  `.mini-model-complete` last. The middleware mounts that volume read-only
-  at `INPROCESS_MODEL_DIR`, runs with `HF_HUB_OFFLINE=1`, and refuses a model
-  whose marker does not match the pinned revision.
+  `middleware-init-mini` container downloads the pinned files into
+  `revisions/<revision>/` of the `middleware-mini-model` volume and writes
+  the marker `.mini-model-complete` there last. The middleware mounts that
+  volume read-only at `INPROCESS_MODEL_DIR`, runs with `HF_HUB_OFFLINE=1`,
+  and refuses a model whose marker does not match the pinned revision.
+- **A model update never touches the revision in use.** Each revision has
+  its own directory, so an interrupted download leaves the previous one
+  intact. Once a revision is complete, the init container keeps it and the
+  revision active before it, and deletes the rest: going back one revision
+  needs no network. The middleware mounts the volume read-only, so the init
+  container cannot tell whether the new revision later loads; after two
+  revision changes in a row, the oldest is gone even if the newest never
+  loaded.
 - **The middleware accepts no connection until the model is loaded.** ONNX
   Runtime holds the interpreter lock while it creates its session, so the load
   cannot run beside the event loop: the port stays closed for about 15-20

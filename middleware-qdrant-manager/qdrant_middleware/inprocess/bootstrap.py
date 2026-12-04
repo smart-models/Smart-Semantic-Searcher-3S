@@ -2,9 +2,17 @@
 
 The init container starts as root, takes ownership of the model volume,
 drops to the unprivileged user and downloads the dense model at its pinned
-Hugging Face revision. A completion marker is written only after the
-download succeeds; the middleware refuses to load a model whose marker does
-not match the pinned revision.
+Hugging Face revision into a directory of its own, ``revisions/<revision>``.
+A completion marker is written there only after the download succeeds; the
+middleware refuses to load a model whose marker does not match the pinned
+revision.
+
+Because each revision has its own directory, an interrupted update never
+touches the revision in use. The volume keeps the current revision and the
+one active before it, so going back one revision works offline; older ones
+are deleted once the current revision is complete. The middleware mounts the
+volume read-only, so the init container cannot see whether a new revision
+later loads: after two revision changes in a row the oldest is gone anyway.
 
 Run it as ``python3 -m qdrant_middleware.inprocess.bootstrap``. This module
 deliberately never builds ``Settings`` (it validates bearer tokens, which the
@@ -14,6 +22,7 @@ level (the standard middleware image does not ship it).
 
 import logging
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Callable
@@ -36,100 +45,150 @@ SERVICE_UID = 1000
 SERVICE_GID = 1000
 
 
-def model_path(model_dir: Path) -> Path:
-    """Return the directory that holds the downloaded model files.
+# Directory of the volume holding one subdirectory per model revision, and
+# the file listing the most recently active revisions, newest first.
+REVISIONS_DIR_NAME = "revisions"
+RECENT_REVISIONS_NAME = ".mini-model-recent"
+# The current revision plus the one active before it.
+KEPT_REVISIONS = 2
+
+
+def model_path(model_dir: Path, revision: str = MINI_DENSE_REVISION) -> Path:
+    """Return the directory that holds one revision's model files.
 
     Args:
         model_dir: Root of the model volume.
+        revision: Hugging Face commit of the model; the pinned one by default.
 
     Returns:
-        The ``model`` subdirectory of ``model_dir``.
+        ``revisions/<revision>`` under ``model_dir``.
     """
-    return model_dir / "model"
+    return model_dir / REVISIONS_DIR_NAME / revision
 
 
-def read_marker(model_dir: Path) -> str | None:
-    """Read the revision recorded by the completion marker.
+def marker_path(model_dir: Path, revision: str = MINI_DENSE_REVISION) -> Path:
+    """Return the completion marker of one revision.
 
     Args:
         model_dir: Root of the model volume.
+        revision: Hugging Face commit of the model; the pinned one by default.
+
+    Returns:
+        The marker file inside that revision's directory.
+    """
+    return model_path(model_dir, revision) / MODEL_MARKER_NAME
+
+
+def read_marker(model_dir: Path, revision: str = MINI_DENSE_REVISION) -> str | None:
+    """Read the revision recorded by one revision's completion marker.
+
+    Args:
+        model_dir: Root of the model volume.
+        revision: Hugging Face commit of the model; the pinned one by default.
 
     Returns:
         The stripped revision string, or ``None`` when the marker is missing.
     """
     try:
-        text = (model_dir / MODEL_MARKER_NAME).read_text(encoding="utf-8")
+        text = marker_path(model_dir, revision).read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
     return text.strip()
 
 
-def _write_marker(model_dir: Path, revision: str) -> None:
-    """Write the completion marker atomically (temporary file, then replace)."""
-    marker = model_dir / MODEL_MARKER_NAME
+def _write_atomic(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` atomically (temporary file, then replace)."""
     fd, tmp_name = tempfile.mkstemp(
-        dir=model_dir, prefix=f"{MODEL_MARKER_NAME}.", suffix=".tmp"
+        dir=path.parent, prefix=f"{path.name}.", suffix=".tmp"
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(revision)
+            handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_name, marker)
+        os.replace(tmp_name, path)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise
 
 
-def _missing_files(model_dir: Path) -> list[str]:
-    """Return the pinned model files that are not regular files on disk."""
-    root = model_path(model_dir)
+def _missing_files(root: Path) -> list[str]:
+    """Return the pinned model files that are not regular files under ``root``."""
     return [name for name in MINI_DENSE_FILES if not (root / name).is_file()]
 
 
-def _files_present(model_dir: Path) -> bool:
-    """Return whether every pinned model file exists as a regular file."""
-    return not _missing_files(model_dir)
+def _read_recent(model_dir: Path) -> list[str]:
+    """Return the recently active revisions, newest first; empty when unknown."""
+    try:
+        text = (model_dir / RECENT_REVISIONS_NAME).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    return text.split()
+
+
+def _record_and_prune(model_dir: Path, revision: str) -> None:
+    """Record ``revision`` as active and delete revisions no longer kept.
+
+    Runs only once ``revision`` is complete. It keeps ``revision`` and the
+    revision active before it; any other directory under ``revisions/``,
+    finished or not, is deleted.
+    """
+    recent = [revision] + [old for old in _read_recent(model_dir) if old != revision]
+    kept = recent[:KEPT_REVISIONS]
+    _write_atomic(model_dir / RECENT_REVISIONS_NAME, "\n".join(kept) + "\n")
+    for entry in (model_dir / REVISIONS_DIR_NAME).iterdir():
+        if entry.name in kept:
+            continue
+        logger.info("Removing mini model revision %s", entry.name)
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
 
 
 def prepare_model(
-    model_dir: Path, *, download: Callable[..., str] | None = None
+    model_dir: Path,
+    *,
+    revision: str = MINI_DENSE_REVISION,
+    download: Callable[..., str] | None = None,
 ) -> Path:
-    """Download the pinned model into ``model_dir`` unless it is already there.
+    """Download one model revision into its own directory unless it is there.
 
     Args:
         model_dir: Root of the model volume.
+        revision: Hugging Face commit to prepare; the pinned one by default.
         download: Replacement for ``huggingface_hub.snapshot_download``;
             when ``None`` the real function is imported lazily.
 
     Returns:
         The directory holding the model files.
     """
-    target = model_path(model_dir)
-    if read_marker(model_dir) == MINI_DENSE_REVISION and _files_present(model_dir):
-        logger.info("Mini model already prepared at revision %s", MINI_DENSE_REVISION)
-        return target
-    if download is None:
-        from huggingface_hub import snapshot_download
+    target = model_path(model_dir, revision)
+    if read_marker(model_dir, revision) == revision and not _missing_files(target):
+        logger.info("Mini model already prepared at revision %s", revision)
+    else:
+        if download is None:
+            from huggingface_hub import snapshot_download
 
-        download = snapshot_download
-    logger.info("Downloading mini model revision %s", MINI_DENSE_REVISION)
-    model_dir.mkdir(parents=True, exist_ok=True)
-    download(
-        repo_id=MINI_DENSE_REPOSITORY,
-        revision=MINI_DENSE_REVISION,
-        local_dir=target,
-        allow_patterns=list(MINI_DENSE_FILES),
-    )
-    # snapshot_download does not fail when an allow_patterns entry matches
-    # nothing, so verify the files before the marker vouches for them.
-    missing = _missing_files(model_dir)
-    if missing:
-        raise RuntimeError(
-            f"Mini model download is incomplete, missing: {', '.join(missing)}"
+            download = snapshot_download
+        logger.info("Downloading mini model revision %s", revision)
+        target.mkdir(parents=True, exist_ok=True)
+        download(
+            repo_id=MINI_DENSE_REPOSITORY,
+            revision=revision,
+            local_dir=target,
+            allow_patterns=list(MINI_DENSE_FILES),
         )
-    _write_marker(model_dir, MINI_DENSE_REVISION)
-    logger.info("Mini model ready at %s", target)
+        # snapshot_download does not fail when an allow_patterns entry matches
+        # nothing, so verify the files before the marker vouches for them.
+        missing = _missing_files(target)
+        if missing:
+            raise RuntimeError(
+                f"Mini model download is incomplete, missing: {', '.join(missing)}"
+            )
+        _write_atomic(marker_path(model_dir, revision), revision)
+        logger.info("Mini model ready at %s", target)
+    _record_and_prune(model_dir, revision)
     return target
 
 

@@ -11,6 +11,7 @@ from qdrant_middleware.inprocess import bootstrap as bootstrap_module
 from qdrant_middleware.inprocess.bootstrap import (
     DEFAULT_MODEL_DIR,
     main,
+    marker_path,
     model_path,
     prepare_model,
     read_marker,
@@ -24,7 +25,11 @@ from qdrant_middleware.inprocess.profile import (
 
 
 class FakeDownload:
-    """Download stand-in that records its keyword arguments and writes files."""
+    """Download stand-in that records its keyword arguments and writes files.
+
+    Each file holds ``<revision>:<name>``, so a test can tell which revision
+    wrote it.
+    """
 
     def __init__(self) -> None:
         """Start with no recorded calls."""
@@ -37,12 +42,29 @@ class FakeDownload:
         for name in kwargs["allow_patterns"]:
             target = local_dir / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(b"x")
+            target.write_text(f"{kwargs['revision']}:{name}", encoding="utf-8")
         return str(local_dir)
 
 
-def test_model_path_is_a_subdirectory_of_the_model_dir(tmp_path):
-    assert model_path(tmp_path) == tmp_path / "model"
+def _offline_download(**_):
+    raise AssertionError("the download must not run: the revision is prepared")
+
+
+REVISION_A = "a" * 40
+REVISION_B = "b" * 40
+REVISION_C = "c" * 40
+
+
+def _revisions(model_dir: Path) -> set[str]:
+    return {entry.name for entry in (model_dir / "revisions").iterdir()}
+
+
+def test_model_path_is_one_directory_per_revision(tmp_path):
+    assert model_path(tmp_path, "abc") == tmp_path / "revisions" / "abc"
+    assert model_path(tmp_path) == tmp_path / "revisions" / MINI_DENSE_REVISION
+    assert marker_path(tmp_path, "abc") == (
+        tmp_path / "revisions" / "abc" / MODEL_MARKER_NAME
+    )
 
 
 def test_read_marker_returns_none_when_the_marker_is_missing(tmp_path):
@@ -50,7 +72,9 @@ def test_read_marker_returns_none_when_the_marker_is_missing(tmp_path):
 
 
 def test_read_marker_strips_whitespace(tmp_path):
-    (tmp_path / MODEL_MARKER_NAME).write_text(" abc\n", encoding="utf-8")
+    marker = marker_path(tmp_path)
+    marker.parent.mkdir(parents=True)
+    marker.write_text(" abc\n", encoding="utf-8")
     assert read_marker(tmp_path) == "abc"
 
 
@@ -70,8 +94,7 @@ def test_prepare_model_downloads_the_pinned_revision_and_writes_the_marker(
         "allow_patterns": list(MINI_DENSE_FILES),
     }
     assert read_marker(tmp_path) == MINI_DENSE_REVISION
-    leftovers = [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
-    assert leftovers == []
+    assert [p.name for p in tmp_path.rglob("*.tmp")] == []
 
 
 def test_prepare_model_skips_the_download_when_the_marker_matches(tmp_path):
@@ -84,11 +107,11 @@ def test_prepare_model_skips_the_download_when_the_marker_matches(tmp_path):
     assert again.calls == []
 
 
-def test_prepare_model_downloads_again_when_the_marker_is_for_another_revision(
+def test_prepare_model_downloads_again_when_the_marker_names_another_revision(
     tmp_path,
 ):
     prepare_model(tmp_path, download=FakeDownload())
-    (tmp_path / MODEL_MARKER_NAME).write_text("old-revision", encoding="utf-8")
+    marker_path(tmp_path).write_text("old-revision", encoding="utf-8")
     again = FakeDownload()
 
     prepare_model(tmp_path, download=again)
@@ -133,6 +156,72 @@ def test_marker_is_not_written_when_the_download_leaves_files_missing(tmp_path):
         prepare_model(tmp_path, download=partial_download)
 
     assert read_marker(tmp_path) is None
+
+
+def test_interrupted_update_leaves_the_previous_revision_usable_offline(tmp_path):
+    prepare_model(tmp_path, revision=REVISION_A, download=FakeDownload())
+
+    def interrupted(**kwargs):
+        # Revision B writes one file, then the connection drops.
+        target = Path(kwargs["local_dir"]) / "tokenizer.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"{kwargs['revision']}:tokenizer.json", encoding="utf-8")
+        raise OSError("connection reset")
+
+    with pytest.raises(OSError):
+        prepare_model(tmp_path, revision=REVISION_B, download=interrupted)
+
+    result = prepare_model(tmp_path, revision=REVISION_A, download=_offline_download)
+
+    assert result == model_path(tmp_path, REVISION_A)
+    assert read_marker(tmp_path, REVISION_A) == REVISION_A
+    for name in MINI_DENSE_FILES:
+        assert (result / name).read_text(encoding="utf-8") == f"{REVISION_A}:{name}"
+    # The unfinished revision B is dropped; A is untouched.
+    assert _revisions(tmp_path) == {REVISION_A}
+
+
+def test_completed_update_keeps_the_previous_revision_for_an_offline_rollback(
+    tmp_path,
+):
+    prepare_model(tmp_path, revision=REVISION_A, download=FakeDownload())
+    prepare_model(tmp_path, revision=REVISION_B, download=FakeDownload())
+    # The middleware may still fail to load B: B is restarted, then rolled back.
+    prepare_model(tmp_path, revision=REVISION_B, download=_offline_download)
+
+    result = prepare_model(tmp_path, revision=REVISION_A, download=_offline_download)
+
+    assert result == model_path(tmp_path, REVISION_A)
+    assert _revisions(tmp_path) == {REVISION_A, REVISION_B}
+
+
+def test_a_third_revision_drops_the_least_recently_active_one(tmp_path):
+    for revision in (REVISION_A, REVISION_B, REVISION_C):
+        prepare_model(tmp_path, revision=revision, download=FakeDownload())
+
+    assert _revisions(tmp_path) == {REVISION_B, REVISION_C}
+
+
+def test_the_revision_rolled_back_to_counts_as_the_previous_one(tmp_path):
+    for revision in (REVISION_A, REVISION_B, REVISION_A, REVISION_C):
+        prepare_model(tmp_path, revision=revision, download=FakeDownload())
+
+    assert _revisions(tmp_path) == {REVISION_A, REVISION_C}
+
+
+def test_failed_download_deletes_no_revision(tmp_path):
+    prepare_model(tmp_path, revision=REVISION_A, download=FakeDownload())
+    prepare_model(tmp_path, revision=REVISION_B, download=FakeDownload())
+
+    def failing_download(**_):
+        raise OSError("connection reset")
+
+    with pytest.raises(OSError):
+        prepare_model(tmp_path, revision=REVISION_C, download=failing_download)
+
+    assert {REVISION_A, REVISION_B} <= _revisions(tmp_path)
+    prepare_model(tmp_path, revision=REVISION_B, download=_offline_download)
+    assert _revisions(tmp_path) == {REVISION_A, REVISION_B}
 
 
 def _record_privilege_calls(monkeypatch, events):

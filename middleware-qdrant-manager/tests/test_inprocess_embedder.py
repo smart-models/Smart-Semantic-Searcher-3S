@@ -15,7 +15,7 @@ from isolated_python import run_isolated
 from qdrant_middleware import __version__
 from qdrant_middleware.core.config import Settings
 from qdrant_middleware.inprocess import client as client_module
-from qdrant_middleware.inprocess.bootstrap import model_path
+from qdrant_middleware.inprocess.bootstrap import marker_path, model_path
 from qdrant_middleware.inprocess.client import InProcessEmbedder
 from qdrant_middleware.inprocess.contract import build_mini_contract
 from qdrant_middleware.inprocess.profile import (
@@ -27,7 +27,6 @@ from qdrant_middleware.inprocess.profile import (
     MINI_DENSE_REVISION,
     MINI_MAX_TOKENS,
     MINI_QUERY_PROMPT,
-    MODEL_MARKER_NAME,
 )
 
 NOT_PREPARED = "model not prepared: run the middleware-init-mini container"
@@ -84,8 +83,9 @@ def _settings(model_dir: Path) -> Settings:
 
 def _mark_prepared(model_dir: Path, revision: str = MINI_DENSE_REVISION) -> None:
     """Write the completion marker the embedder checks before loading."""
-    model_dir.mkdir(parents=True, exist_ok=True)
-    (model_dir / MODEL_MARKER_NAME).write_text(revision, encoding="utf-8")
+    marker = marker_path(model_dir)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(revision, encoding="utf-8")
 
 
 async def _wait_ready(embedder: InProcessEmbedder, timeout: float = 5.0) -> None:

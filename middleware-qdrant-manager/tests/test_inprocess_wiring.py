@@ -21,13 +21,13 @@ from qdrant_middleware.clients.embedder import EmbedderClient
 from qdrant_middleware.clients.embedder_factory import create_embedder
 from qdrant_middleware.core import lifespan as lifecycle
 from qdrant_middleware.core.config import Settings
+from qdrant_middleware.inprocess.bootstrap import marker_path
 from qdrant_middleware.inprocess.client import InProcessEmbedder
 from qdrant_middleware.inprocess.profile import (
     BM25_MODEL,
     MINI_DENSE_DIMENSION,
     MINI_DENSE_MODEL,
     MINI_DENSE_REVISION,
-    MODEL_MARKER_NAME,
 )
 from qdrant_middleware.main import create_app
 
@@ -75,7 +75,9 @@ class FakeQdrant:
 
 def _prepared_dir(tmp_path: Path) -> Path:
     """Return a model directory carrying the pinned completion marker."""
-    (tmp_path / MODEL_MARKER_NAME).write_text(MINI_DENSE_REVISION, encoding="utf-8")
+    marker = marker_path(tmp_path)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(MINI_DENSE_REVISION, encoding="utf-8")
     return tmp_path
 
 

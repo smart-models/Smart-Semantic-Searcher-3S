@@ -19,6 +19,7 @@ import qdrant_middleware.api.routers.query as query_router
 from qdrant_middleware.api.dependencies import get_embedder_client, get_qdrant_client
 from qdrant_middleware.clients.embedder import EmbeddingResult
 from qdrant_middleware.core.config import Settings
+from qdrant_middleware.inprocess.bootstrap import marker_path
 from qdrant_middleware.inprocess.client import InProcessEmbedder
 from qdrant_middleware.inprocess.contract import build_mini_contract
 from qdrant_middleware.inprocess.profile import (
@@ -27,7 +28,6 @@ from qdrant_middleware.inprocess.profile import (
     MINI_DENSE_DIMENSION,
     MINI_DENSE_REVISION,
     MINI_QUERY_PROMPT,
-    MODEL_MARKER_NAME,
 )
 from qdrant_middleware.main import create_app
 from qdrant_middleware.schemas.collections import CollectionReport
@@ -131,7 +131,9 @@ def _settings(backend: str, model_dir: Path | None = None) -> Settings:
 
 async def _mini_embedder(model_dir: Path) -> tuple[Settings, InProcessEmbedder]:
     """Return mini settings and a loaded embedder over a fake dense model."""
-    (model_dir / MODEL_MARKER_NAME).write_text(MINI_DENSE_REVISION, encoding="utf-8")
+    marker = marker_path(model_dir)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(MINI_DENSE_REVISION, encoding="utf-8")
     settings = _settings("inprocess", model_dir)
     embedder = InProcessEmbedder(settings, model_factory=lambda *_: FakeModel())
     embedder.start_loading()
