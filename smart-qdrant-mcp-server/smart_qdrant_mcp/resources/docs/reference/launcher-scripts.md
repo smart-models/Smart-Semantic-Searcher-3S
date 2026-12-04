@@ -513,12 +513,13 @@ lives in the `QDRANT_STORAGE_VOLUME` volume and survives `down`; only
 
 ```bash
 bash stack.sh up cpu mini   # no Smart Embedder; the middleware embeds in-process
-bash stack.sh urls          # middleware and MCP server only
+bash stack.sh urls cpu mini # middleware and MCP server only
 bash stack.sh up cpu basic  # back to a standard stack; the middleware is recreated
 ```
 
 `SMART_EMBEDDER_PROFILE=mini` with `STACK_PROFILE=cpu` in `.env` makes a bare
-`up` do the same. Collections created under `basic` or `advanced` are
+`up` and a bare `urls` do the same. Otherwise `urls` needs `cpu mini` as well:
+it describes the configuration it is given, not the running stack. Collections created under `basic` or `advanced` are
 incompatible with `mini` and the other way round; see
 [The mini profile](#the-mini-profile).
 
