@@ -191,7 +191,9 @@ class QueryRequest(BaseModel):
             raise ValueError("candidate_limit must be >= limit")
         data["fusion"] = data["fusion"] or settings.query_default_fusion
         data["rerank"] = (
-            settings.query_default_rerank if data["rerank"] is None else data["rerank"]
+            settings.effective_default_rerank
+            if data["rerank"] is None
+            else data["rerank"]
         )
         data["rerank_top_k"] = _resolved_rerank_top_k(
             data["rerank_top_k"], data["candidate_limit"], settings

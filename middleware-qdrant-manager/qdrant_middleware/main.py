@@ -166,7 +166,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
                 "queryMaxCandidateLimit": resolved_settings.query_max_candidate_limit,
                 "queryDefaultFusion": resolved_settings.query_default_fusion,
-                "queryDefaultRerank": resolved_settings.query_default_rerank,
+                "queryDefaultRerank": resolved_settings.effective_default_rerank,
                 "queryDefaultRerankTopK": (
                     resolved_settings.query_default_rerank_top_k
                 ),
@@ -179,6 +179,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     resolved_settings.query_filter_max_conditions
                 ),
             }
+            if resolved_settings.embedding_backend == "inprocess":
+                # Emitted only for the mini profile so the standard config.js
+                # stays byte-identical to what it was before the backend setting.
+                config["rerankAvailable"] = resolved_settings.rerank_available
             body = f"window.QHM_CONFIG={json.dumps(config)};"
             return Response(
                 content=body,

@@ -123,7 +123,7 @@ def _source_vector_toggles(
         sparse_idf=(
             sparse_modifier == models.Modifier.IDF
             if sparse_modifier is not None
-            else settings.sparse_idf
+            else settings.effective_sparse_idf
         ),
     )
 
@@ -488,7 +488,7 @@ class VectorReindexManager:
                 vector_name_config=models.SparseVectorNameConfig(
                     sparse=models.SparseVectorConfig(
                         modifier=models.Modifier.IDF
-                        if settings.sparse_idf
+                        if settings.effective_sparse_idf
                         else models.Modifier.NONE,
                         datatype=models.Datatype.FLOAT16
                         if settings.sparse_float16

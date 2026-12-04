@@ -57,7 +57,7 @@ class CollectionSchema:
         return cls(
             dense_on_disk=settings.dense_on_disk,
             quantization=settings.quantization_enabled,
-            sparse_idf=settings.sparse_idf,
+            sparse_idf=settings.effective_sparse_idf,
             sparse_on_disk=settings.sparse_on_disk,
             on_disk_payload=settings.on_disk_payload,
         )

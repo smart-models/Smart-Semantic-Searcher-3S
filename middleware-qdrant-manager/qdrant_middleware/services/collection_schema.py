@@ -112,6 +112,7 @@ def _sparse_vector_params(
     IDF off on an existing collection.
     """
     resolved_settings = _runtime_settings(settings)
+    use_idf = sparse_idf or resolved_settings.embedding_backend == "inprocess"
     return SparseVectorParams(
         index=SparseIndexParams(
             on_disk=on_disk
@@ -120,7 +121,7 @@ def _sparse_vector_params(
             full_scan_threshold=resolved_settings.sparse_full_scan_threshold,
             datatype=Datatype.FLOAT16 if resolved_settings.sparse_float16 else None,
         ),
-        modifier=Modifier.IDF if sparse_idf else Modifier.NONE,
+        modifier=Modifier.IDF if use_idf else Modifier.NONE,
     )
 
 

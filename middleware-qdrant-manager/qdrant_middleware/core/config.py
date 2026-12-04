@@ -180,6 +180,15 @@ class Settings(BaseSettings):
         le=1_000_000,
     )
 
+    embedding_backend: Literal["smart-embedder", "inprocess"] = Field(
+        "smart-embedder", alias="EMBEDDING_BACKEND"
+    )
+    inprocess_embed_threads: int = Field(
+        4, alias="INPROCESS_EMBED_THREADS", ge=1, le=64
+    )
+    inprocess_model_dir: Path = Field(
+        Path("/app/mini_model"), alias="INPROCESS_MODEL_DIR"
+    )
     smart_embedder_url: AnyHttpUrl = Field(
         "http://localhost:8010", alias="SMART_EMBEDDER_URL"
     )
@@ -430,18 +439,37 @@ class Settings(BaseSettings):
 
         Ingest and export are both unbounded-by-design walks: ingest embeds
         and upserts every chunk, export scrolls every page. `EXPORT_MAX_POINTS`
-        is what actually bounds the export, not the request clock.
+        is what actually bounds the export, not the request clock. With the
+        in-process backend ``/points/batch`` is exempt too: embedding runs on
+        the host CPU there, so a batch of more than about nine 500-token chunks
+        outlasts ``MIDDLEWARE_REQUEST_TIMEOUT``.
         """
-        return frozenset(
-            {
-                "/health",
-                "/stats",
-                "/metrics",
-                "/points/ingest",
-                "/points/ingest-chunks",
-                "/points/export",
-            }
-        )
+        paths = {
+            "/health",
+            "/stats",
+            "/metrics",
+            "/points/ingest",
+            "/points/ingest-chunks",
+            "/points/export",
+        }
+        if self.embedding_backend == "inprocess":
+            paths.add("/points/batch")
+        return frozenset(paths)
+
+    @property
+    def rerank_available(self) -> bool:
+        """Return whether a reranker is reachable (only with Smart Embedder)."""
+        return self.embedding_backend == "smart-embedder"
+
+    @property
+    def effective_default_rerank(self) -> bool:
+        """Return the rerank default after the backend's capability is applied."""
+        return self.query_default_rerank and self.rerank_available
+
+    @property
+    def effective_sparse_idf(self) -> bool:
+        """Return the sparse IDF default; the in-process BM25 requires IDF."""
+        return self.sparse_idf or self.embedding_backend == "inprocess"
 
 
 @lru_cache
