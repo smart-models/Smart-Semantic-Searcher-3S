@@ -260,3 +260,47 @@ test("an old finally does not unlock a newer request", async ({ page }) => {
     await expect(page.locator("#get-submit")).toBeEnabled();
   } finally { old.resolve({}); newer.resolve({}); }
 });
+
+test("mini profile disables the rerank controls", async ({ page }) => {
+  const mock = await openConsole(page, { config: { rerankAvailable: false, queryDefaultRerank: false } });
+  mock.health = {
+    status: "healthy", qdrant: "reachable", embedder: "reachable", collections: 2,
+    embedder_profile: "mini",
+    embedder_models: { dense: "mini-dense", sparse: "bm25", colbert: null, reranker: null },
+  };
+  mock.intercept = async (route, request) => {
+    if (request.path !== "/query/search") return false;
+    await fulfillResponse(route, { json: { collection_name: A, returned: 0, total: 0, results: [], fusion: "rrf", reranked: false, candidates: 0, skipped_without_text: 0 } });
+    return true;
+  };
+  await page.locator("#ql-query").fill("hybrid question");
+  for (const id of ["ql-rerank", "ql-topk-en", "ql-topk", "ql-normalize"]) {
+    await expect(page.locator(`#${id}`)).toBeDisabled();
+  }
+  await expect(page.locator("#ql-rerank")).not.toBeChecked();
+  await expect(page.locator("#ql-rerank-reason")).toBeVisible();
+  await expect(page.locator("#ql-rerank-reason")).toHaveText("Not available in the mini profile");
+  await expect(page.locator("#ql-rerank")).toHaveAttribute("aria-describedby", /ql-rerank-reason/);
+  await expect(page.locator("#ql-request-json")).not.toContainText('"rerank": true');
+  await page.locator("#ql-run").click();
+  await expect.poll(() => mock.requestsFor("POST", "/query/search").length).toBe(1);
+  const [sent] = mock.requestsFor("POST", "/query/search");
+  expect(sent.body.rerank).not.toBe(true);
+  expect(sent.body.rerank_top_k).toBeUndefined();
+  // Monitoring shows the mini profile and a dash for the missing reranker.
+  await page.locator("#tab-monitoring").click();
+  const models = page.locator("#mon-models");
+  await expect(models).toContainText("mini");
+  await expect(models.locator(".metric", { hasText: "reranker model" })).toContainText("—");
+  expect(mock.errors).toEqual([]);
+});
+
+test("standard console keeps the rerank controls when rerankAvailable is absent", async ({ page }) => {
+  const mock = await openConsole(page);
+  await page.locator("#ql-query").fill("hybrid question");
+  await expect(page.locator("#ql-rerank")).toBeEnabled();
+  await expect(page.locator("#ql-rerank")).toBeChecked();
+  await expect(page.locator("#ql-rerank-reason")).toHaveCount(0);
+  await expect(page.locator("#ql-request-json")).toContainText('"rerank": true');
+  expect(mock.errors).toEqual([]);
+});

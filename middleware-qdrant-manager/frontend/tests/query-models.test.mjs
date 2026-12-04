@@ -129,6 +129,31 @@ test("embedder profiles are limited to the two supported display values", () => 
   assert.equal(displayEmbedderProfile(null), "—");
 });
 
+test("config without rerankAvailable keeps rerank available", () => {
+  const config = normalizeQueryConfig({ queryDefaultRerank: true });
+  assert.equal(config.rerankAvailable, true);
+  assert.equal(config.queryDefaultRerank, true);
+  assert.equal(normalizeQueryConfig({ rerankAvailable: true }).rerankAvailable, true);
+  assert.equal(normalizeQueryConfig({ rerankAvailable: "no" }).rerankAvailable, true);
+  assert.equal(defaultQueryState({}).rerank, true);
+  assert.equal(displayEmbedderProfile("Mini"), "mini");
+});
+
+test("rerankAvailable false forces rerank off in the request payload", () => {
+  const config = normalizeQueryConfig({ rerankAvailable: false, queryDefaultRerank: true });
+  assert.equal(config.rerankAvailable, false);
+  assert.equal(config.queryDefaultRerank, false);
+  const state = defaultQueryState({ rerankAvailable: false, queryDefaultRerank: true });
+  assert.equal(state.rerank, false);
+  const forced = { ...state, query: "hello", collectionName: COLLECTION, rerank: true, rerankTopK: 5 };
+  const payload = buildRequestPayload(forced, {}, config);
+  assert.equal(payload.rerank, false);
+  assert.equal("rerank_top_k" in payload, false);
+  assert.equal(payload.with_payload, undefined);
+  // The standard shape is unchanged when the third argument is absent.
+  assert.equal(buildRequestPayload(forced).rerank, true);
+});
+
 function queryState(overrides = {}) {
   return {
     ...defaultQueryState(),

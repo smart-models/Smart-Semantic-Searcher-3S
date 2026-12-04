@@ -849,7 +849,8 @@ function readQueryState() {
   // A disabled query box (incompatible collection) never contributes a hybrid
   // query, regardless of any stale text left in the field.
   const queryText = $("ql-query").disabled ? "" : $("ql-query").value;
-  const rerankOn = Boolean(queryText.trim()) && $("ql-rerank").checked;
+  const rerankOn = queryConfig.rerankAvailable
+    && Boolean(queryText.trim()) && $("ql-rerank").checked;
   const rrfkEn = $("ql-rrfk-en").checked;
   const weightsEn = $("ql-weights-en").checked;
   const topkEn = $("ql-topk-en").checked;
@@ -893,6 +894,11 @@ function updateQueryUI() {
   // collection or service outage) is owned separately by applyLockdowns().
   const hybridActive = Boolean($("ql-query").value.trim());
   const isRrf = document.querySelector('input[name="ql-fusion"]:checked').value === "rrf";
+  // Mini profile: no reranker, so the rerank state is forced off before it is read.
+  if (!queryConfig.rerankAvailable) {
+    $("ql-rerank").checked = false;
+    $("ql-topk-en").checked = false;
+  }
   const rerankOn = $("ql-rerank").checked;
   $("ql-limit").disabled = !hybridActive;
   $("ql-cand").disabled = !hybridActive;
@@ -926,6 +932,18 @@ function updateQueryUI() {
   $("ql-topk").disabled =
     !hybridActive || !rerankOn || !$("ql-topk-en").checked;
   $("ql-normalize").disabled = !hybridActive || !rerankOn;
+  if (!queryConfig.rerankAvailable) {
+    const reason = "Not available in the mini profile";
+    for (const id of ["ql-rerank", "ql-topk-en", "ql-topk", "ql-normalize"]) {
+      $(id).disabled = true;
+    }
+    // One visible caption beside rerank; the other three controls point at it.
+    setDisabledReason(["ql-rerank"], reason);
+    for (const id of ["ql-topk-en", "ql-topk", "ql-normalize"]) {
+      describeControl($(id), "ql-rerank-reason", true);
+      $(id).title = reason;
+    }
+  }
   // score_threshold and offset act on the fused hybrid result; order_by acts on
   // the payload-only scroll. Each set is therefore live in one mode only. What
   // each one does is documented once in the Parameter reference; here only the
@@ -1018,7 +1036,7 @@ function updateQueryUI() {
   const payload = errors.length
     ? { validation_errors: errors }
     : (current.query.trim()
-      ? buildRequestPayload(current, state.fieldSchemas)
+      ? buildRequestPayload(current, state.fieldSchemas, queryConfig)
       : buildScrollPayload(current, state.fieldSchemas));
   $("ql-request-json").textContent = JSON.stringify(payload, null, 2);
   const noFilter = !current.query.trim() && current.filterTree.children.length === 0;
@@ -1115,7 +1133,7 @@ function renderPayloadFieldOptions() {
   lastPayloadKeysSig = sig;
   const checked = new Set(
     [...document.querySelectorAll("#ql-payload-fields input:checked")].map((box) => box.value));
-  const rerankOn = !$("ql-query").disabled
+  const rerankOn = !$("ql-query").disabled && queryConfig.rerankAvailable
     && Boolean($("ql-query").value.trim()) && $("ql-rerank").checked;
   const fields = [...state.payloadKeys];
   if (rerankOn && !fields.includes("text")) fields.push("text");
@@ -1874,7 +1892,7 @@ function initQueryLab() {
       let result;
       let requestPayload;
       if (current.query.trim()) {
-        requestPayload = buildRequestPayload(current, state.fieldSchemas);
+        requestPayload = buildRequestPayload(current, state.fieldSchemas, queryConfig);
         result = await api.search(requestPayload);
       } else {
         requestPayload = buildScrollPayload(current, state.fieldSchemas);
