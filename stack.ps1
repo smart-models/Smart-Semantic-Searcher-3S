@@ -52,7 +52,7 @@ param(
 
     [Parameter(Position = 2)]
     [ArgumentCompleter({
-        @("basic", "advanced") | Where-Object { $_ -like "$($args[2])*" }
+        @("basic", "advanced", "mini") | Where-Object { $_ -like "$($args[2])*" }
     })]
     [string]$EmbedderProfile,
 
@@ -110,6 +110,7 @@ $root = $PSScriptRoot
 $compose = Join-Path $root "compose.yml"
 $embedderPrivateCompose = Join-Path $root "compose.embedder-private.yml"
 $gpuDeviceCompose = Join-Path $root "compose.gpu-device.yml"
+$miniCompose = Join-Path $root "compose.mini.yml"
 $defaultEnvFile = Join-Path $root ".env"
 $envExample = Join-Path $root ".env.example"
 $scriptsDir = Join-Path $root "scripts"
@@ -146,13 +147,14 @@ Smart Semantic Searcher stack launcher $launcherVersion
 Examples:
   pwsh stack.ps1 up cpu                        build and start the CPU stack
   pwsh stack.ps1 up gpu advanced -Wait         start the GPU stack on the advanced models, wait for health
+  pwsh stack.ps1 up cpu mini                   start the CPU-only mini stack: embedding inside the middleware
   pwsh stack.ps1 status cpu                    show what is running
   pwsh stack.ps1 logs cpu -Service middleware -Tail 200
   pwsh stack.ps1 urls                          print the endpoints and their authentication state
   pwsh stack.ps1 down                          stop the stack
 
 Commands:
-  up [cpu|gpu|auto] [basic|advanced]   verify the configuration, build the images, start the stack
+  up [cpu|gpu|auto] [basic|advanced|mini]   verify the configuration, build the images, start the stack
   verify                          check the configuration against the cross-service invariants only
   build [cpu|gpu|auto]            build the images and start nothing
   pull [cpu|gpu|auto]             fetch the images this stack does not build itself
@@ -383,12 +385,14 @@ if ($Extra -and $Extra.Count -gt 0) {
 
 $Command = $Command.Trim().ToLowerInvariant()
 $hardwareProfiles = @("cpu", "gpu")
-$modelProfiles = @("basic", "advanced")
-# The qdrant profile is always enabled here: the recovery commands cannot
-# read QDRANT_BUNDLED, and an enabled profile with no container is harmless
-# to stop or list, whereas a disabled one would leave a bundled Qdrant up.
+$modelProfiles = @("basic", "advanced", "mini")
+# The qdrant and mini profiles are always enabled here: the recovery commands
+# cannot read QDRANT_BUNDLED or SMART_EMBEDDER_PROFILE, and an enabled profile
+# with no container is harmless to stop or list, whereas a disabled one would
+# leave a bundled Qdrant or the mini init container behind.
 $allProfileArguments = @(
-    "--profile", "cpu", "--profile", "gpu", "--profile", "qdrant"
+    "--profile", "cpu", "--profile", "gpu", "--profile", "qdrant",
+    "--profile", "mini"
 )
 
 $profileProvided = -not [string]::IsNullOrWhiteSpace($Hardware)
@@ -429,7 +433,7 @@ if ($embedderProfileProvided) {
     $EmbedderProfile = $EmbedderProfile.Trim().ToLowerInvariant()
     if ($EmbedderProfile -notin $modelProfiles) {
         Exit-Usage (
-            "Smart Embedder profile must be 'basic' or 'advanced', " +
+            "Smart Embedder profile must be 'basic', 'advanced' or 'mini', " +
             "got '$EmbedderProfile'."
         )
     }
@@ -796,6 +800,7 @@ try {
     $plannerLines += "--cli-env-file=$runtimeEnvFile"
     $plannerLines += "--cli-embedder-private-file=$embedderPrivateCompose"
     $plannerLines += "--cli-gpu-overlay-file=$gpuDeviceCompose"
+    $plannerLines += "--cli-mini-overlay-file=$miniCompose"
     if ($PSBoundParameters.ContainsKey('GpuDevice')) {
         $plannerLines += "--cli-gpu-device=$GpuDevice"
     }
@@ -822,6 +827,7 @@ try {
 
     $resolvedEmbedderOnly = $plan.resolved.embedder_only
     $resolvedMcpServerEnabled = $plan.resolved.mcp_server_enabled
+    $resolvedEmbedderProfile = $plan.resolved.embedder_profile
 
     function Invoke-Verification {
         <#
@@ -863,6 +869,9 @@ try {
         }
         $lines += "MCP_SERVER_ENABLED=$resolvedMcpServerEnabled"
         $lines += "EMBEDDER_ONLY=$resolvedEmbedderOnly"
+        # The planner's model profile, not the .env value: under mini no Smart
+        # Embedder runs, so the preflight leaves its token list out.
+        $lines += "SMART_EMBEDDER_PROFILE=$resolvedEmbedderProfile"
         $lines -join "`n" |
             & $preflightPython (Join-Path $scriptsDir "verify_token_config.py")
         if ($LASTEXITCODE -ne 0) { exit 2 }

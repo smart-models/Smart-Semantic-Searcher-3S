@@ -299,6 +299,41 @@ def test_opposed_switch_flags_are_a_usage_error(
         assert "cannot be combined" in result.stderr
 
 
+#: The commands whose ALLOWED set holds "embedder-profile", so the model word.
+MODEL_WORD_COMMANDS = sorted(
+    command for command, options in ALLOWED.items() if "embedder-profile" in options
+)
+
+
+@requires_bash
+@requires_powershell
+@pytest.mark.parametrize("command", MODEL_WORD_COMMANDS)
+def test_mini_is_an_accepted_model_word(stub, command):
+    """`mini` is the third model word wherever basic and advanced are accepted."""
+    directory, log = stub
+    for runner, dry_run in (
+        (run_bash_launcher, "--dry-run"),
+        (run_powershell_launcher, "-DryRun"),
+    ):
+        result = runner(
+            [command, "cpu", "mini", dry_run], stub_dir=directory, log_path=log
+        )
+        assert result.returncode == 0, result.stderr
+        assert REJECTION not in result.stderr
+        assert "must be" not in result.stderr
+
+
+@requires_bash
+@requires_powershell
+def test_an_unknown_model_word_names_all_three(stub):
+    """The usage error for a bad model word lists mini as well."""
+    directory, log = stub
+    for runner in (run_bash_launcher, run_powershell_launcher):
+        result = runner(["up", "cpu", "medium"], stub_dir=directory, log_path=log)
+        assert result.returncode == 2, result.stderr
+        assert "'basic', 'advanced' or 'mini'" in result.stderr
+
+
 @requires_bash
 @requires_powershell
 def test_unknown_command_rejected_identically(stub):

@@ -234,6 +234,54 @@ def test_recovery_never_reaches_the_planner(stub, env_file_absent, no_python_pat
     assert "docker" in result.stdout
 
 
+def _profiles_of(stdout):
+    """Return the Compose profiles a `--dry-run` plan enables, in order."""
+    arguments = [line[2:] for line in stdout.splitlines() if line.startswith("  ")]
+    return [
+        arguments[index + 1]
+        for index, argument in enumerate(arguments[:-1])
+        if argument == "--profile"
+    ]
+
+
+@pytest.mark.parametrize("shell", ["bash", "powershell"])
+@pytest.mark.parametrize(
+    "arguments",
+    [["down"], ["status"], ["logs", "--tail", "1"]],
+    ids=["down", "status", "logs"],
+)
+def test_down_includes_the_mini_profile(
+    stub, env_file_absent, no_python_path, shell, arguments
+):
+    """Every profile, mini included, without .env: so `down` stops the mini init.
+
+    The recovery commands cannot read SMART_EMBEDDER_PROFILE, so the list that
+    already enables cpu, gpu and qdrant unconditionally enables mini as well.
+    """
+    directory, log = stub
+    if shell == "bash":
+        if bash_executable() is None:
+            pytest.skip("bash unavailable")
+        result = run_bash_launcher(
+            [*arguments, "--dry-run"],
+            stub_dir=directory,
+            log_path=log,
+            env={"PATH": no_python_path, **POISONED_CONTROLS},
+        )
+    else:
+        if powershell_executable() is None:
+            pytest.skip("PowerShell unavailable")
+        result = run_powershell_launcher(
+            ["-Tail" if item == "--tail" else item for item in arguments] + ["-DryRun"],
+            stub_dir=directory,
+            log_path=log,
+            env={"PATH": no_python_path, **POISONED_CONTROLS},
+        )
+    assert result.returncode == 0, result.stderr
+    assert _profiles_of(result.stdout) == ["cpu", "gpu", "qdrant", "mini"]
+    assert "compose.mini.yml" not in result.stdout
+
+
 @requires_bash
 def test_planned_command_does_need_python(stub, env_file_absent, no_python_path):
     """The counterpart: `verify` is refused when no interpreter is available.

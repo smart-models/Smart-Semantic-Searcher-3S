@@ -48,7 +48,20 @@ CLI_PREFIX = "--cli-"
 EXIT_INVALID = 2
 
 HARDWARE_PROFILES = ("cpu", "gpu")
-MODEL_PROFILES = ("basic", "advanced")
+MODEL_PROFILES = ("basic", "advanced", "mini")
+#: The CPU-only model profile in which the middleware embeds in-process. No
+#: Smart Embedder runs under it: Compose gets the `mini` profile and the
+#: compose.mini.yml overlay instead of a hardware profile.
+MINI_PROFILE = "mini"
+MINI_PROFILE_ARGUMENTS = ("--profile", MINI_PROFILE)
+#: Every Smart Embedder service of both hardware profiles, which `up` removes
+#: under mini: the leftovers of an earlier standard run.
+SMART_EMBEDDER_SERVICES = (
+    "smart-embedder-cpu",
+    "smart-embedder-gpu",
+    "smart-embedder-init-cpu",
+    "smart-embedder-init-gpu",
+)
 STARTUP_CONTROL_COMMANDS = frozenset({"up", "config"})
 AUTOTUNE_MODES = ("off", "quick", "full")
 AUTO_ADVANCED_MIN_MIB = 7680
@@ -69,8 +82,9 @@ GPU_PROBE_ERRORS = {
 #: Commands that plan no Compose invocation tied to one hardware profile.
 COMMANDS_WITHOUT_HARDWARE = frozenset({"verify", "urls"})
 
-#: Compose is asked for both hardware profiles whenever a command has to reach a
-#: service that may belong to either one.
+#: Compose is asked for every profile whenever a command has to reach a service
+#: that may belong to any one of them: both hardware profiles, the bundled
+#: Qdrant, and the mini profile's middleware-init-mini.
 ALL_PROFILE_ARGUMENTS = (
     "--profile",
     "cpu",
@@ -78,6 +92,7 @@ ALL_PROFILE_ARGUMENTS = (
     "gpu",
     "--profile",
     "qdrant",
+    *MINI_PROFILE_ARGUMENTS,
 )
 
 #: The optional bundled Qdrant (QDRANT_BUNDLED=true), a Compose profile of its
@@ -147,6 +162,16 @@ AUTH_SOURCES = {
 
 class ConfigurationError(Exception):
     """A configuration the launcher must refuse, with an operator-facing message."""
+
+
+MINI_GPU_ERROR = "The mini profile runs on cpu only; use 'up cpu mini'."
+MINI_EMBEDDER_ONLY_ERROR = (
+    "EMBEDDER_ONLY=true has no embedder to keep under the mini profile."
+)
+MINI_FORCE_AUTOTUNE_ERROR = (
+    "--force-autotune has no Smart Embedder to prepare under the mini profile."
+)
+MINI_AUTO_MESSAGE = "auto resolved to cpu for the mini profile"
 
 
 def _canonical_uuid(value: str) -> str:
@@ -588,11 +613,17 @@ class Settings:
     embedder_private_file: str
     gpu_uuid: str
     gpu_overlay_file: str
+    mini_overlay_file: str
     gpu_memory_mib: int
     gpu_mode: str
     autotune_mode: str
     force_autotune: bool
     expose_frontend: bool | None
+
+    @property
+    def mini(self) -> bool:
+        """Report whether the middleware embeds in-process, with no Smart Embedder."""
+        return self.embedder_profile == MINI_PROFILE
 
     @property
     def selected_service(self) -> str:
@@ -635,6 +666,23 @@ def resolve_settings(
         raise ConfigurationError(
             f"Command '{command}' requires cpu or gpu on the CLI or in STACK_PROFILE."
         )
+
+    # The mini profile is settled before discovery is read: it runs no Smart
+    # Embedder, so whatever a probe found has no bearing on it, and `auto`
+    # under it is cpu. The peek follows the precedence resolve_choice applies
+    # below -- the CLI word, then the environment, which `auto` ignores -- but
+    # validates nothing, so a bad value is still refused there as before.
+    requested_model = _normalise(cli.get("embedder-profile")) or (
+        ""
+        if request.mode == "auto"
+        else _normalise(environment.get("SMART_EMBEDDER_PROFILE"))
+    )
+    if requested_model == MINI_PROFILE:
+        if hardware == "gpu" or "gpu-device" in cli:
+            raise ConfigurationError(MINI_GPU_ERROR)
+        if hardware == "auto":
+            hardware = "cpu"
+        request = GpuRequest("none")
 
     gpu = None
     automatic_model = "basic"
@@ -680,6 +728,9 @@ def resolve_settings(
         default=False,
         label="EMBEDDER_ONLY",
     )
+    mini = embedder_profile == MINI_PROFILE
+    if mini and embedder_only:
+        raise ConfigurationError(MINI_EMBEDDER_ONLY_ERROR)
     mcp_server_enabled = resolve_boolean(
         cli_value=switches["mcp-server-enabled"] or cli.get("mcp-server-enabled"),
         environment_value=environment.get("MCP_SERVER_ENABLED"),
@@ -719,6 +770,8 @@ def resolve_settings(
     frontend_choice = switches["expose-frontend"]
     if force_autotune and command != "up":
         raise ConfigurationError("--force-autotune is supported only by up.")
+    if force_autotune and mini:
+        raise ConfigurationError(MINI_FORCE_AUTOTUNE_ERROR)
     if command not in STARTUP_CONTROL_COMMANDS and (
         "autotune" in cli or frontend_choice is not None
     ):
@@ -777,6 +830,7 @@ def resolve_settings(
         embedder_private_file=cli.get("embedder-private-file", ""),
         gpu_uuid=gpu.uuid if gpu else "",
         gpu_overlay_file=cli.get("gpu-overlay-file", ""),
+        mini_overlay_file=cli.get("mini-overlay-file", ""),
         gpu_memory_mib=gpu.memory_mib if gpu else 0,
         gpu_mode=request.mode,
         autotune_mode=autotune_mode,
@@ -791,7 +845,9 @@ def compose_base(settings: Settings) -> list[str]:
     The embedder's published port is withdrawn by an overlay file rather than by
     a CLI flag, because Compose cannot drop a port publish from the command
     line. The overlay is appended to the shared prefix so that `config` shows
-    exactly what `up` runs.
+    exactly what `up` runs. Under the mini profile compose.mini.yml takes its
+    place: there is no Smart Embedder whose port could be withdrawn, so
+    EXPOSE_SMART_EMBEDDER_PORT is ignored there, without a warning.
 
     Returns:
         The argv every step starts with: `docker compose`, the project name if
@@ -799,8 +855,8 @@ def compose_base(settings: Settings) -> list[str]:
         configuration needs. No subcommand -- each plan builder appends its own.
 
     Raises:
-        ConfigurationError: If a GPU was selected but the launcher supplied no
-            path for the device overlay.
+        ConfigurationError: If a GPU was selected, or the mini profile, but the
+            launcher supplied no path for that overlay.
     """
     argv = ["docker", "compose"]
     if settings.project_name:
@@ -816,7 +872,13 @@ def compose_base(settings: Settings) -> list[str]:
         "--env-file",
         settings.env_file,
     ]
-    if not settings.expose_embedder_port:
+    if settings.mini:
+        if not settings.mini_overlay_file:
+            raise ConfigurationError(
+                "The mini profile requires its Compose overlay path."
+            )
+        argv += ["--file", settings.mini_overlay_file]
+    elif not settings.expose_embedder_port:
         argv += ["--file", settings.embedder_private_file]
     if settings.gpu_uuid:
         if not settings.gpu_overlay_file:
@@ -829,11 +891,15 @@ def profile_arguments(settings: Settings) -> list[str]:
     """Name the Compose profiles a planned command enables.
 
     Returns:
-        The hardware profile, plus the qdrant profile when the bundled Qdrant
-        is on. Shared by every command so that `config` shows exactly what
-        `up` runs.
+        The hardware profile -- the mini profile in its place, which starts no
+        Smart Embedder -- plus the qdrant profile when the bundled Qdrant is
+        on. Shared by every command so that `config` shows exactly what `up`
+        runs.
     """
-    argv = ["--profile", settings.hardware]
+    if settings.mini:
+        argv = [*MINI_PROFILE_ARGUMENTS]
+    else:
+        argv = ["--profile", settings.hardware]
     if settings.qdrant_bundled:
         argv += QDRANT_PROFILE_ARGUMENTS
     return argv
@@ -850,9 +916,13 @@ def build_up_plan(
 
     # Build first, so a failed build leaves the currently active hardware
     # profile untouched. Only then remove the mutually exclusive services: the
-    # other hardware profile's, and a bundled Qdrant left by a previous run
+    # other hardware profile's -- under mini, every Smart Embedder service a
+    # standard run left behind -- and a bundled Qdrant left by a previous run
     # when this configuration points at an external one instead.
-    removed = [*settings.opposite_services]
+    if settings.mini:
+        removed = [*SMART_EMBEDDER_SERVICES]
+    else:
+        removed = [*settings.opposite_services]
     if not settings.qdrant_bundled:
         removed += QDRANT_SERVICES
     plan.steps.append(
@@ -954,13 +1024,16 @@ def running_services(settings: Settings) -> list[str]:
     Returns:
         The service names to act on, in a stable order: the selected embedder
         alone under EMBEDDER_ONLY, otherwise the bundled Qdrant if there is
-        one, the middleware and that embedder, plus smart-qdrant-mcp unless
+        one, the middleware and that embedder -- none under the mini profile,
+        where the middleware embeds in-process -- plus smart-qdrant-mcp unless
         MCP_SERVER_ENABLED withdrew it.
     """
     if settings.embedder_only:
         return [settings.selected_service]
     services = ["qdrant"] if settings.qdrant_bundled else []
-    services += ["middleware", settings.selected_service]
+    services.append("middleware")
+    if not settings.mini:
+        services.append(settings.selected_service)
     if settings.mcp_server_enabled:
         services.append("smart-qdrant-mcp")
     return services
@@ -984,13 +1057,13 @@ def build_pull_plan(settings: Settings, plan: Plan) -> None:
 
     Every service in compose.yml declares a locally built `hybrid-manager/...`
     image, so there is normally nothing to pull: --ignore-buildable skips the
-    four buildable services, and --ignore-pull-failures keeps the two init
+    four buildable services, and --ignore-pull-failures keeps the init
     services -- which name a locally built image without a build stanza of
-    their own -- from turning "nothing to do" into a failure. The bundled
-    Qdrant is the one registry image, so under QDRANT_BUNDLED=true the command
-    pulls that service by name and strictly: a failed download must fail the
-    command rather than hide behind the flag. Use `build` to rebuild what is
-    local.
+    their own, middleware-init-mini included -- from turning "nothing to do"
+    into a failure. The bundled Qdrant is the one registry image, so under
+    QDRANT_BUNDLED=true the command pulls that service by name and strictly: a
+    failed download must fail the command rather than hide behind the flag.
+    Use `build` to rebuild what is local.
     """
     argv = [*compose_base(settings), *profile_arguments(settings), "pull"]
     if settings.qdrant_bundled:
@@ -1055,14 +1128,16 @@ def describe_endpoints(
 
     Shared by `urls`, which is nothing but this, and by `up`, which ends on it.
     Writing it once is what keeps the two from disagreeing about which switch
-    withdraws which endpoint.
+    withdraws which endpoint. The mini profile runs no Smart Embedder, so it
+    has no line here at all, and EXPOSE_SMART_EMBEDDER_PORT says nothing.
     """
     shown = ["middleware", "smart-embedder", "mcp"]
     if settings.embedder_only:
         shown = ["smart-embedder"]
     elif not settings.mcp_server_enabled:
         shown.remove("mcp")
-    if not settings.expose_embedder_port:
+    withdrawn = not settings.mini and not settings.expose_embedder_port
+    if settings.mini or withdrawn:
         shown.remove("smart-embedder")
     if settings.qdrant_bundled:
         shown.insert(0, "qdrant")
@@ -1081,7 +1156,7 @@ def describe_endpoints(
             f"  {label}: http://{_url_host(host)}:{port} -- {authentication}"
         )
 
-    if not settings.expose_embedder_port:
+    if withdrawn:
         plan.summary.append(
             "  Smart Embedder: not published on the host "
             "(EXPOSE_SMART_EMBEDDER_PORT=false); the middleware reaches it "
@@ -1119,7 +1194,9 @@ def build_plan(
     # canonical value on PowerShell and on bash, whatever the casing in the
     # process environment or in .env.
     plan.environment["SMART_EMBEDDER_PROFILE"] = settings.embedder_profile
-    if settings.hardware == "cpu":
+    # The Smart Embedder CPU budget. Mini runs no Smart Embedder: its quota
+    # is MINI_CPU_LIMIT, which compose.mini.yml applies by itself.
+    if settings.hardware == "cpu" and not settings.mini:
         limit_name = f"{settings.embedder_profile.upper()}_CPU_LIMIT"
         limit = environment.get(limit_name, "").strip()
         if limit and not re.fullmatch(r"[1-9][0-9]{0,3}", limit):
@@ -1130,6 +1207,8 @@ def build_plan(
         plan.environment["STACK_EMBEDDER_CPU_QUOTA"] = budget
         if not environment.get("SMART_EMBEDDER_NATIVE_THREADS"):
             plan.environment["SMART_EMBEDDER_NATIVE_THREADS"] = budget
+    if settings.mini and _normalise(cli.get("hardware")) == "auto":
+        plan.messages.append(MINI_AUTO_MESSAGE)
     if settings.gpu_uuid:
         plan.environment["STACK_GPU_DEVICE"] = settings.gpu_uuid
     if settings.autotune_mode:

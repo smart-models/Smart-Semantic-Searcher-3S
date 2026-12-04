@@ -50,6 +50,18 @@ PUBLISH_BIND_HOSTS = {
     "middleware": "MIDDLEWARE_BIND_HOST",
     "mcp": "MCP_BIND_HOST",
 }
+# Under this model profile the middleware embeds in-process and no Smart
+# Embedder runs, so the embedder's ACL is neither checked nor required. The
+# launchers pass the profile their planner resolved, not the raw .env value.
+MINI_PROFILE = "mini"
+MINI_IGNORED_TOKENS_WARNING = (
+    "SMART_EMBEDDER_* tokens are ignored under the mini profile"
+)
+
+
+def _is_mini(values: Mapping[str, str]) -> bool:
+    """Return whether the resolved model profile runs no Smart Embedder."""
+    return values.get("SMART_EMBEDDER_PROFILE", "").strip().lower() == MINI_PROFILE
 
 
 def _is_true(value: str) -> bool:
@@ -108,13 +120,17 @@ def check_token_config(values: Mapping[str, str]) -> list[str]:
 
     mcp_enabled = _is_true(values.get("MCP_SERVER_ENABLED", "true"))
     embedder_only = _is_true(values.get("EMBEDDER_ONLY", "false"))
+    # Under the mini profile the Smart Embedder does not run: its tokens are
+    # ignored -- token_config_warnings says so -- and it joins no check below.
+    absent = {"smart-embedder"} if _is_mini(values) else set()
 
     acls: dict[str, set[str]] = {}
     for service, variable in INBOUND_LISTS.items():
-        acls[service] = _parse(values.get(variable, ""), variable, errors)
+        if service not in absent:
+            acls[service] = _parse(values.get(variable, ""), variable, errors)
     for service, variable in SERVICE_CLIENT_TOKENS.items():
         client_token = values.get(variable, "").strip()
-        if client_token:
+        if client_token and service in acls:
             acls[service].add(client_token)
     # The bundled Qdrant's inbound ACL is its one API key, which the middleware
     # presents. It joins the pairwise check only: an external Qdrant may run
@@ -139,7 +155,7 @@ def check_token_config(values: Mapping[str, str]) -> list[str]:
                 "MIDDLEWARE_CLIENT_TOKEN is empty while MIDDLEWARE_API_TOKENS "
                 "requires authentication; the MCP server would get HTTP 401"
             )
-    if not embedder_only:
+    if not embedder_only and "smart-embedder" in acls:
         if (
             acls["smart-embedder"]
             and not values.get("SMART_EMBEDDER_CLIENT_TOKEN", "").strip()
@@ -163,7 +179,7 @@ def check_token_config(values: Mapping[str, str]) -> list[str]:
     # the real value; an unset/empty value means the static default, which is the
     # mode where the rule does apply.
     mcp_auth_mode = values.get("MCP_AUTH_MODE", "static").strip() or "static"
-    active_services = {"smart-embedder"}
+    active_services = {"smart-embedder"} - absent
     if not embedder_only:
         active_services.add("middleware")
         if mcp_enabled and mcp_auth_mode != "oauth":
@@ -193,11 +209,34 @@ def check_token_config(values: Mapping[str, str]) -> list[str]:
     return errors
 
 
+def token_config_warnings(values: Mapping[str, str]) -> list[str]:
+    """Return what is worth telling the operator without refusing to start.
+
+    Args:
+        values: Resolved environment values, as the launchers computed them.
+
+    Returns:
+        One message per notice, empty when there is nothing to say. Like the
+        errors, a notice names variables and never a token value.
+    """
+    warnings: list[str] = []
+    if _is_mini(values) and any(
+        values.get(name, "").strip()
+        for name in (
+            INBOUND_LISTS["smart-embedder"],
+            SERVICE_CLIENT_TOKENS["smart-embedder"],
+        )
+    ):
+        warnings.append(MINI_IGNORED_TOKENS_WARNING)
+    return warnings
+
+
 def main() -> int:
     """Validate the ``NAME=VALUE`` lines on stdin and report every problem.
 
-    A value may not contain a newline; the launchers only ever send values read
-    from ``.env``, where a newline is not expressible either.
+    Warnings go to stderr as well and leave the exit status alone. A value may
+    not contain a newline; the launchers only ever send values read from
+    ``.env``, where a newline is not expressible either.
     """
     values: dict[str, str] = {}
     for line in sys.stdin.read().splitlines():
@@ -208,6 +247,8 @@ def main() -> int:
             print("[ERROR] stdin expects NAME=VALUE lines", file=sys.stderr)
             return 2
         values[name.strip()] = value
+    for warning in token_config_warnings(values):
+        print(f"[WARN] {warning}", file=sys.stderr)
     errors = check_token_config(values)
     for error in errors:
         print(f"[ERROR] {error}", file=sys.stderr)

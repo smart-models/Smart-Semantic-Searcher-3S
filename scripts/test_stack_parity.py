@@ -40,6 +40,10 @@ ENVIRONMENTS = {
     "embedder-only": "STACK_PROFILE=cpu\nEMBEDDER_ONLY=true\n",
     "no-mcp": "STACK_PROFILE=cpu\nMCP_SERVER_ENABLED=false\n",
     "private-embedder": "STACK_PROFILE=cpu\nEXPOSE_SMART_EMBEDDER_PORT=false\n",
+    "mini": (
+        "STACK_PROFILE=cpu\nSMART_EMBEDDER_PROFILE=mini\n"
+        "EXPOSE_SMART_EMBEDDER_PORT=false\nMCP_SERVER_ENABLED=false\n"
+    ),
     "everything": (
         "STACK_PROFILE=gpu\n"
         "SMART_EMBEDDER_PROFILE=advanced\n"
@@ -234,6 +238,47 @@ def test_gpu_selection_has_identical_successful_shell_plans(
         ) < result.stdout.index("compose.gpu-device.yml")
         assert not any(" rm " in call or " up " in call for call in result.invocations)
         results.append(result)
+    assert normalise(results[0].stdout) == normalise(results[1].stdout)
+    assert normalise(results[0].stderr) == normalise(results[1].stderr)
+
+
+@requires_both
+@pytest.mark.parametrize("hardware", ["cpu", "auto"])
+def test_mini_has_identical_dry_run_plans(stub, tmp_path, hardware):
+    """`up cpu mini` and `up auto mini` plan the same steps on both launchers."""
+    directory, log = stub
+    inventory = tmp_path / "gpus.csv"
+    inventory.write_text(
+        "0, GPU-22222222-2222-2222-2222-222222222222, 24564\n", encoding="utf-8"
+    )
+    environment_file = tmp_path / "stack.env"
+    environment_file.write_text(
+        "STACK_PROFILE=gpu\nSMART_EMBEDDER_PROFILE=advanced\n", encoding="utf-8"
+    )
+    overrides = {
+        "STACK_STUB_GPU_FILE": str(inventory),
+        "STACK_STUB_ENVIRONMENT_FILE": str(environment_file),
+    }
+    results = [
+        runner(
+            ["up", hardware, "mini", dry_run],
+            stub_dir=directory,
+            log_path=log,
+            env=overrides,
+        )
+        for runner, dry_run in (
+            (run_bash_launcher, "--dry-run"),
+            (run_powershell_launcher, "-DryRun"),
+        )
+    ]
+    for result in results:
+        assert result.returncode == 0, result.stderr
+        assert "compose.mini.yml" in result.stdout
+        assert "compose.gpu-device.yml" not in result.stdout
+        assert "smart-embedder-init-gpu" in result.stdout
+        assert not any(" rm " in call or " up " in call for call in result.invocations)
+        auto_message = "auto resolved to cpu for the mini profile"
+        assert (auto_message in result.stderr) is (hardware == "auto")
     assert normalise(results[0].stdout) == normalise(results[1].stdout)
     assert normalise(results[0].stderr) == normalise(results[1].stderr)
 

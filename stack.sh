@@ -17,6 +17,7 @@ ROOT_DIR="$SCRIPT_DIR"
 COMPOSE_FILE="$ROOT_DIR/compose.yml"
 EMBEDDER_PRIVATE_COMPOSE_FILE="$ROOT_DIR/compose.embedder-private.yml"
 GPU_DEVICE_COMPOSE_FILE="$ROOT_DIR/compose.gpu-device.yml"
+MINI_COMPOSE_FILE="$ROOT_DIR/compose.mini.yml"
 ENV_FILE="$ROOT_DIR/.env"
 ENV_EXAMPLE="$ROOT_DIR/.env.example"
 
@@ -37,13 +38,14 @@ Smart Semantic Searcher stack launcher $LAUNCHER_VERSION
 Examples:
   bash stack.sh up cpu                        build and start the CPU stack
   bash stack.sh up gpu advanced --wait         start the GPU stack on the advanced models, wait for health
+  bash stack.sh up cpu mini                   start the CPU-only mini stack: embedding inside the middleware
   bash stack.sh status cpu                    show what is running
   bash stack.sh logs cpu --service middleware --tail 200
   bash stack.sh urls                          print the endpoints and their authentication state
   bash stack.sh down                          stop the stack
 
 Commands:
-  up [cpu|gpu|auto] [basic|advanced]   verify the configuration, build the images, start the stack
+  up [cpu|gpu|auto] [basic|advanced|mini]   verify the configuration, build the images, start the stack
   verify                          check the configuration against the cross-service invariants only
   build [cpu|gpu|auto]            build the images and start nothing
   pull [cpu|gpu|auto]             fetch the images this stack does not build itself
@@ -405,10 +407,11 @@ fi
 
 profile="${positionals[0]:-}"
 embedder_profile="${positionals[1]:-}"
-# The qdrant profile is always enabled here: the recovery commands cannot
-# read QDRANT_BUNDLED, and an enabled profile with no container is harmless
-# to stop or list, whereas a disabled one would leave a bundled Qdrant up.
-all_profiles=(--profile cpu --profile gpu --profile qdrant)
+# The qdrant and mini profiles are always enabled here: the recovery commands
+# cannot read QDRANT_BUNDLED or SMART_EMBEDDER_PROFILE, and an enabled profile
+# with no container is harmless to stop or list, whereas a disabled one would
+# leave a bundled Qdrant or the mini init container behind.
+all_profiles=(--profile cpu --profile gpu --profile qdrant --profile mini)
 profile_provided=false
 embedder_profile_provided=false
 
@@ -428,10 +431,11 @@ fi
 if [[ -n "$embedder_profile" ]]; then
     embedder_profile_provided=true
     embedder_profile="$(lowercase "$embedder_profile")"
-    if [[ "$embedder_profile" != "basic" && "$embedder_profile" != "advanced" ]]; then
-        fail_usage \
-            "Smart Embedder profile must be 'basic' or 'advanced', got '$embedder_profile'."
-    fi
+    case "$embedder_profile" in
+        basic|advanced|mini) ;;
+        *) fail_usage \
+            "Smart Embedder profile must be 'basic', 'advanced' or 'mini', got '$embedder_profile'." ;;
+    esac
 fi
 
 if [[ -n "$tail_lines" && ! "$tail_lines" =~ ^[1-9][0-9]*$ ]]; then
@@ -759,6 +763,7 @@ planner_input+="--cli-compose-file=${COMPOSE_FILE}"$'\n'
 planner_input+="--cli-env-file=${runtime_env_file}"$'\n'
 planner_input+="--cli-embedder-private-file=${EMBEDDER_PRIVATE_COMPOSE_FILE}"$'\n'
 planner_input+="--cli-gpu-overlay-file=${GPU_DEVICE_COMPOSE_FILE}"$'\n'
+planner_input+="--cli-mini-overlay-file=${MINI_COMPOSE_FILE}"$'\n'
 if [[ "$gpu_device_provided" == true ]]; then
     planner_input+="--cli-gpu-device=${gpu_device}"$'\n'
 fi
@@ -784,6 +789,7 @@ plan_summary=()
 warn_if_gpu=false
 resolved_embedder_only=false
 resolved_mcp_server_enabled=true
+resolved_embedder_profile=""
 current_step=""
 while IFS= read -r plan_line; do
     # Defensive: the planner writes LF explicitly, but a stray CR here would
@@ -799,6 +805,7 @@ while IFS= read -r plan_line; do
             case "$plan_rest" in
                 embedder_only=*) resolved_embedder_only="${plan_rest#*=}" ;;
                 mcp_server_enabled=*) resolved_mcp_server_enabled="${plan_rest#*=}" ;;
+                embedder_profile=*) resolved_embedder_profile="${plan_rest#*=}" ;;
             esac
             ;;
         warn_if_gpu)
@@ -866,6 +873,9 @@ run_verification() {
     done
     preflight_input+="MCP_SERVER_ENABLED=${resolved_mcp_server_enabled}"$'\n'
     preflight_input+="EMBEDDER_ONLY=${resolved_embedder_only}"$'\n'
+    # The planner's model profile, not the .env value: under mini no Smart
+    # Embedder runs, so the preflight leaves its token list out.
+    preflight_input+="SMART_EMBEDDER_PROFILE=${resolved_embedder_profile}"$'\n'
     if ! printf '%s' "$preflight_input" \
         | "$preflight_python" "${SCRIPT_DIR}/scripts/verify_token_config.py"; then
         exit 2

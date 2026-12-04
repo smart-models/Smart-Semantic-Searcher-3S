@@ -67,7 +67,7 @@ Four facts explain the whole design.
 | `stack_core.py` | The shared planner: resolves configuration and emits the Compose argument list. | Any decision about *what Compose runs* changes. |
 | `stack_gpu_probe.py` | Bounded local Docker-endpoint and NVIDIA inventory discovery for automatic startup and explicit GPU selection. | Host discovery changes; policy remains in the pure planner. |
 | `verify_token_config.py` | Cross-service token preflight: the effective inbound ACLs must be pairwise disjoint. | The token model changes. |
-| `verify_compose_security.py` | Compose hardening checks: public/private port shapes for CPU, all-GPU and selected-GPU deployments. | A port publish, GPU reservation or hardening property changes. |
+| `verify_compose_security.py` | Compose hardening checks: public/private port shapes for CPU, all-GPU and selected-GPU deployments, and the mini profile's. | A port publish, GPU reservation or hardening property changes. |
 | `verify_dependencies.py` | Vulnerability audit + SBOM for the pinned locks: queries OSV for every locked `name==version` and can emit a CycloneDX SBOM per lock. Needs network access; stdlib-only, installs nothing. | A lock in `requirements/locks/` changes. |
 | `security_constraints.py` | Validates exact transitive security overrides against every generated lock and can synchronize them before images are rebuilt and frozen. | `requirements/security-constraints.txt` or an affected lock changes. |
 | `release_evidence.py` | Rejects an incomplete release-evidence directory and writes its SHA-256 manifest. | The required release evidence or manifest schema changes. |
@@ -142,7 +142,7 @@ startup and GPU selection follow the local discovery rules below.
 | Help | `pwsh stack.ps1 help` | `bash stack.sh help` | Prints the usage text. This is also what a bare invocation does. |
 | Version | `... version` | `... version` | Launcher, Docker Engine and Compose versions, plus the required Compose minimum. Reports absence instead of failing on it. |
 | Verify | `... verify` | `... verify` | Runs the cross-service token preflight and the Compose hardening checks against your `.env`, then stops. Touches no Docker state. |
-| Start | `... up [cpu\|gpu\|auto] [basic\|advanced]` | same | Verifies, builds, removes the other hardware profile's services, starts the stack. |
+| Start | `... up [cpu\|gpu\|auto] [basic\|advanced\|mini]` | same | Verifies, builds, removes the other hardware profile's services (every Smart Embedder service under `mini`), starts the stack. |
 | Build only | `... build [cpu\|gpu\|auto]` | same | Builds the images and starts nothing. Produces exactly the images `up` would. |
 | Pull | `... pull [cpu\|gpu\|auto]` | same | Fetches the images this stack does not build itself. See the note under *Recipes*. |
 | Restart | `... restart [cpu\|gpu]` | same | Restarts the running services without rebuilding. |
@@ -152,10 +152,12 @@ startup and GPU selection follow the local discovery rules below.
 | Logs | `... logs [cpu\|gpu]` | same | Container logs. Follows by default; see `-Tail` / `--tail`. |
 | Stop | `... down` | same | Stops and removes the containers. Named volumes survive unless you ask otherwise. |
 
-The hardware profile (`cpu` / `gpu`) and model profile (`basic` / `advanced`)
-are positional and optional. When omitted they come from `STACK_PROFILE` and
-`SMART_EMBEDDER_PROFILE` in `.env`. Only `up`, `config`, `build` and `pull` also
-accept CLI hardware `auto`; its model choice follows the automatic rules below.
+The hardware profile (`cpu` / `gpu`) and model profile (`basic` / `advanced` /
+`mini`) are positional and optional. When omitted they come from
+`STACK_PROFILE` and `SMART_EMBEDDER_PROFILE` in `.env`. Only `up`, `config`,
+`build` and `pull` also accept CLI hardware `auto`; its model choice follows the
+automatic rules below. `mini` runs no Smart Embedder at all — see
+[The mini profile](#the-mini-profile).
 
 ### Parameters
 
@@ -192,9 +194,9 @@ service reads them; a bare `docker compose up` ignores all four switches.
 
 | Pair | `.env` variable | Effect when true |
 |---|---|---|
-| `--embedder-only` / `--full`<br>`-EmbedderOnly` / `-Full` | `EMBEDDER_ONLY` | Start only the Smart Embedder; no middleware, no MCP server. |
+| `--embedder-only` / `--full`<br>`-EmbedderOnly` / `-Full` | `EMBEDDER_ONLY` | Start only the Smart Embedder; no middleware, no MCP server. Refused under the `mini` profile, which has no Smart Embedder. |
 | `--no-mcp` / `--mcp`<br>`-NoMcp` / `-Mcp` | `MCP_SERVER_ENABLED` | `--no-mcp` leaves out `smart-qdrant-mcp` (`--scale smart-qdrant-mcp=0`). Absent from `.env` means enabled. |
-| `--private-embedder` / `--public-embedder`<br>`-PrivateEmbedder` / `-PublicEmbedder` | `EXPOSE_SMART_EMBEDDER_PORT` | `--private-embedder` withdraws the Smart Embedder's host port publish by adding `compose.embedder-private.yml`. The middleware still reaches it over the private Compose network. |
+| `--private-embedder` / `--public-embedder`<br>`-PrivateEmbedder` / `-PublicEmbedder` | `EXPOSE_SMART_EMBEDDER_PORT` | `--private-embedder` withdraws the Smart Embedder's host port publish by adding `compose.embedder-private.yml`. The middleware still reaches it over the private Compose network. Ignored, without a warning, under the `mini` profile: there is no Smart Embedder to publish. |
 | — (`.env` only) | `QDRANT_BUNDLED` | Start a Qdrant 1.20 container inside the stack (Compose profile `qdrant`: services `qdrant-init` and `qdrant`) and export `QDRANT_URL=http://qdrant:6333` to the middleware over the configured value. Requires `QDRANT_API_KEY`, which becomes that instance's key; published on `127.0.0.1:QDRANT_PORT` only; data in the `QDRANT_STORAGE_VOLUME` volume. `EMBEDDER_ONLY=true` wins over it, and the next `up` with it false removes a bundled container left by an earlier run. No CLI pair: a database is a deployment decision, not a per-run override. |
 
 Passing both halves of a pair is a **usage error**, not last-one-wins: two
@@ -238,6 +240,9 @@ selectors stop with a list of usable GPU identities and capacities.
 | `up auto --gpu-device 0`, GPU 0 = 4096 MiB | GPU / basic, GPU 0 selected |
 | `up auto basic`, 24564 MiB GPU | GPU / basic, explicit model wins |
 | `up auto advanced`, no detected NVIDIA | CPU / advanced, explicit model wins |
+| `up auto mini`, any discovery result | CPU / mini; the discovery result, even an error, is not used |
+| `up auto`, `SMART_EMBEDDER_PROFILE=mini` in `.env` | Automatic model as above: the environment's model, `mini` included, does not override `auto` |
+| `up auto mini --gpu-device 1`, or `up gpu mini` | Error: the mini profile runs on cpu only |
 | `up auto`, NVIDIA tool absent, no selector | CPU / basic, with an explanation; absence of the tool does not prove absence of NVIDIA hardware |
 | `up auto`, successful query reports no devices | CPU / basic |
 | `up gpu advanced --gpu-device 1` | GPU / advanced, GPU 1 selected |
@@ -278,6 +283,35 @@ configuration verifiers, including Compose reservation hardening checks; GPU
 request validation, discovery and selector resolution are mandatory even with
 that flag. A model change can make existing collections incompatible; see the
 [middleware's embedding contracts](../middleware-qdrant-manager/README.md#mental-model).
+
+### The mini profile
+
+`mini` is the third model profile: CPU only, with the embedding done inside the
+middleware itself, so no Smart Embedder container runs and there is no
+reranker. Select it with `up cpu mini`, or with `SMART_EMBEDDER_PROFILE=mini`
+in `.env` and `up cpu`; the command-line word beats `.env` as usual, so `.env`
+`mini` plus `up cpu basic` is an ordinary `basic` stack. `build`, `config`,
+`pull` and `restart` read the same setting, so they act on the mini stack too.
+
+| Under `mini` | What the launchers do |
+|---|---|
+| Compose files and profiles | Every command adds `compose.mini.yml` to `compose.yml` and enables the `mini` profile (plus `qdrant` under `QDRANT_BUNDLED=true`) instead of `cpu` or `gpu`. The overlay switches the middleware to its `middleware-mini` image and in-process backend; its preparation container `middleware-init-mini` downloads the pinned model into the `middleware-mini-model` volume once and exits. |
+| `up` | Builds, removes `smart-embedder-cpu`, `smart-embedder-gpu`, `smart-embedder-init-cpu` and `smart-embedder-init-gpu` (left over from a standard run) and an unused bundled Qdrant as usual, then starts the stack. There is no calibration step. |
+| `restart` | Restarts the bundled Qdrant if there is one, the middleware, and `smart-qdrant-mcp` unless `MCP_SERVER_ENABLED=false`. Never a `smart-embedder-*` service. |
+| `urls` and the end of `up` | No Smart Embedder line. |
+| `verify` | The Smart Embedder's ACL joins no check. Values left in `SMART_EMBEDDER_API_TOKENS` or `SMART_EMBEDDER_CLIENT_TOKEN` earn the warning `SMART_EMBEDDER_* tokens are ignored under the mini profile`, which never quotes them. |
+| `gpu` hardware, or a GPU selector (`--gpu-device` / `-GpuDevice`) | Refused: `The mini profile runs on cpu only; use 'up cpu mini'.` `STACK_PROFILE=gpu` in `.env` is refused the same way, so set `cpu` there or name it on the command line. A persistent `STACK_GPU_DEVICE` is ignored, as under `cpu`. |
+| `auto` hardware | `up auto mini` resolves to `cpu` and says `auto resolved to cpu for the mini profile`. The NVIDIA query still runs; its result is not used. |
+| `EMBEDDER_ONLY=true` (`--embedder-only` / `-EmbedderOnly`) | Refused: `EMBEDDER_ONLY=true has no embedder to keep under the mini profile.` |
+| A forced calibration (`--force-autotune` / `-ForceAutotune`) | Refused: there is no Smart Embedder to prepare. |
+| `EXPOSE_SMART_EMBEDDER_PORT` (`--private-embedder` / `-PrivateEmbedder`) | Ignored, without a warning: there is no Smart Embedder to publish, so `compose.embedder-private.yml` is never added. |
+
+Going back to `basic` or `advanced` needs nothing special: `up cpu basic` (or
+`gpu`) recreates the middleware from the standard image, because Compose sees
+that its configuration changed. The standard plan does not remove
+`middleware-init-mini`; that stopped container (`Exited (0)`) publishes no port
+and holds no resources, and `down` removes it, because the recovery commands
+enable the `mini` profile unconditionally, as they do `qdrant`.
 
 ### Startup calibration and console controls
 
@@ -420,6 +454,8 @@ the variables it consumes — see [Related documents](#related-documents).
   Python.
 - Run Qdrant inside the stack (`QDRANT_BUNDLED=true`), published on loopback
   only and keyed by `QDRANT_API_KEY`, instead of pointing at an external one.
+- Run without a Smart Embedder at all (`up cpu mini`): the middleware embeds
+  in-process, on CPU, without a reranker.
 
 **You cannot:**
 
@@ -431,6 +467,8 @@ the variables it consumes — see [Related documents](#related-documents).
 - Get a token printed by `urls`, with or without `--show-secrets`.
 - Start the bundled Qdrant without `QDRANT_API_KEY`, under `--embedder-only`,
   or on any address but `127.0.0.1`.
+- Run the `mini` profile on `gpu`, with `--embedder-only`, or with
+  `--force-autotune`.
 
 ## Recipes
 
@@ -470,6 +508,19 @@ The middleware is pointed at `http://qdrant:6333` automatically; the `QDRANT_URL
 in `.env` is kept for the day you switch back to an external instance. The data
 lives in the `QDRANT_STORAGE_VOLUME` volume and survives `down`; only
 `down --volumes` deletes it.
+
+**Run the CPU-only mini profile, and go back**
+
+```bash
+bash stack.sh up cpu mini   # no Smart Embedder; the middleware embeds in-process
+bash stack.sh urls          # middleware and MCP server only
+bash stack.sh up cpu basic  # back to a standard stack; the middleware is recreated
+```
+
+`SMART_EMBEDDER_PROFILE=mini` with `STACK_PROFILE=cpu` in `.env` makes a bare
+`up` do the same. Collections created under `basic` or `advanced` are
+incompatible with `mini` and the other way round; see
+[The mini profile](#the-mini-profile).
 
 **Switch from CPU to GPU (or back)**
 
@@ -634,6 +685,16 @@ never started unauthenticated. Put a key in `QDRANT_API_KEY` (section 05 of
 `.env`); the same value is what the middleware presents to it. The preflight
 also refuses that key when it equals one of the three services' tokens.
 
+**`The mini profile runs on cpu only; use 'up cpu mini'.`** The `mini` model
+profile was combined with `gpu` hardware or a GPU selector — on the command
+line, or through `STACK_PROFILE=gpu` in `.env`. Use `up cpu mini`, or set
+`STACK_PROFILE=cpu`. The sibling refusal `EMBEDDER_ONLY=true has no embedder to
+keep under the mini profile.` means the same `.env` also asks for an
+embedder-only stack: set `EMBEDDER_ONLY=false`, or pick `basic` or `advanced`.
+The warning `SMART_EMBEDDER_* tokens are ignored under the mini profile` is not
+a failure: `verify` passes, and the Smart Embedder tokens can stay for the day
+you switch back.
+
 **Frontend flags require the middleware.** Remove the explicit frontend flag for
 an embedder-only stack, or use `--full` / `-Full` to start the middleware.
 
@@ -752,7 +813,8 @@ Or just use `stack.ps1`, which is the supported Windows entry point.
 - **Adding a hardening rule** — `verify_compose_security.py`, and it must keep
   passing for both hardware profiles crossed with both
   `EXPOSE_SMART_EMBEDDER_PORT` settings, including selected GPUs and the
-  bundled Qdrant (eight shapes).
+  bundled Qdrant, plus the `mini` profile with and without the bundled Qdrant
+  (ten shapes).
 - **Adding a failure message** — add a troubleshooting entry above; the test
   parametrises over the topics it expects to find.
 

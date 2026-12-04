@@ -1,5 +1,14 @@
 """Tests for the cross-service token preflight."""
 
+import pytest
+
+from scripts.stack_test_support import (
+    bash_executable,
+    powershell_executable,
+    run_bash_launcher,
+    run_powershell_launcher,
+    write_docker_stub,
+)
 from scripts.verify_token_config import check_token_config
 
 BASE = {
@@ -296,3 +305,118 @@ def test_cli_rejects_a_line_without_a_separator(monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO("MIDDLEWARE_API_TOKENS\n"))
     assert main() == 2
     assert "NAME=VALUE" in capsys.readouterr().err
+
+
+# --- the mini model profile ------------------------------------------------
+#
+# Under SMART_EMBEDDER_PROFILE=mini no Smart Embedder runs: the middleware
+# embeds in-process. Its ACL therefore joins no check, and tokens left in .env
+# for it earn a warning that never quotes them.
+
+MINI_WARNING = "SMART_EMBEDDER_* tokens are ignored under the mini profile"
+
+
+def test_mini_profile_excludes_the_smart_embedder_acl():
+    # An overlap with the middleware, a missing client token and an empty list
+    # without the opt-out would each be an error with a running embedder.
+    for overrides in (
+        {"SMART_EMBEDDER_API_TOKENS": "mw1:ops"},
+        {"SMART_EMBEDDER_CLIENT_TOKEN": "mw-service"},
+        {"SMART_EMBEDDER_CLIENT_TOKEN": ""},
+        {"SMART_EMBEDDER_API_TOKENS": "", "SMART_EMBEDDER_CLIENT_TOKEN": ""},
+        {"SMART_EMBEDDER_API_TOKENS": "not-a-pair"},
+    ):
+        values = _values(SMART_EMBEDDER_PROFILE="mini", **overrides)
+        assert check_token_config(values) == [], overrides
+        assert check_token_config(_values(**overrides)) != [], overrides
+
+
+def test_mini_profile_keeps_checking_the_services_that_run():
+    errors = check_token_config(
+        _values(SMART_EMBEDDER_PROFILE="mini", MCP_API_TOKENS="mw1:agent")
+    )
+    assert any("overlap" in error for error in errors)
+    errors = check_token_config(
+        _values(
+            SMART_EMBEDDER_PROFILE="mini",
+            MIDDLEWARE_API_TOKENS="",
+            MIDDLEWARE_CLIENT_TOKEN="",
+        )
+    )
+    assert any("MIDDLEWARE_API_TOKENS" in error for error in errors)
+
+
+def test_mini_profile_warns_on_unused_embedder_tokens():
+    from scripts.verify_token_config import token_config_warnings
+
+    assert token_config_warnings(_values(SMART_EMBEDDER_PROFILE="mini")) == [
+        MINI_WARNING
+    ]
+    assert token_config_warnings(
+        _values(SMART_EMBEDDER_PROFILE=" MINI ", SMART_EMBEDDER_API_TOKENS="")
+    ) == [MINI_WARNING]
+    assert (
+        token_config_warnings(
+            _values(
+                SMART_EMBEDDER_PROFILE="mini",
+                SMART_EMBEDDER_API_TOKENS="",
+                SMART_EMBEDDER_CLIENT_TOKEN=" ",
+            )
+        )
+        == []
+    )
+    assert token_config_warnings(_values()) == []
+    assert token_config_warnings(_values(SMART_EMBEDDER_PROFILE="advanced")) == []
+
+
+def test_mini_warning_reaches_stderr_without_the_token_values(monkeypatch, capsys):
+    import io
+
+    from scripts.verify_token_config import main
+
+    payload = "\n".join(
+        f"{name}={value}"
+        for name, value in _values(SMART_EMBEDDER_PROFILE="mini").items()
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload + "\n"))
+    assert main() == 0
+    captured = capsys.readouterr()
+    assert f"[WARN] {MINI_WARNING}" in captured.err
+    for secret in ("emb1", "emb-service"):
+        assert secret not in captured.err + captured.out
+
+
+@pytest.mark.parametrize("shell", ["bash", "powershell"])
+def test_launchers_forward_the_resolved_profile_to_the_preflight(tmp_path, shell):
+    """`verify` hands the planner's model profile to the token preflight.
+
+    An env file with mini and no Smart Embedder tokens at all must not trip the
+    embedder's boot check, and the leftover client token must earn the
+    warning: both only happen when SMART_EMBEDDER_PROFILE reaches the script.
+    """
+    executable, runner = {
+        "bash": (bash_executable, run_bash_launcher),
+        "powershell": (powershell_executable, run_powershell_launcher),
+    }[shell]
+    if executable() is None:
+        pytest.skip(f"{shell} is not available on this runner")
+    environment_file = tmp_path / "mini.env"
+    environment_file.write_text(
+        "STACK_PROFILE=cpu\n"
+        "SMART_EMBEDDER_PROFILE=mini\n"
+        "MIDDLEWARE_API_TOKENS=mw1:alice\n"
+        "MIDDLEWARE_CLIENT_TOKEN=mw-service\n"
+        "MCP_API_TOKENS=mcp1:agent\n"
+        "SMART_EMBEDDER_CLIENT_TOKEN=left-over-secret\n",
+        encoding="utf-8",
+    )
+    stub_dir = write_docker_stub(tmp_path / "stub-bin")
+    result = runner(
+        ["verify"],
+        stub_dir=stub_dir,
+        log_path=tmp_path / "docker.log",
+        env={"STACK_STUB_ENVIRONMENT_FILE": str(environment_file)},
+    )
+    assert f"[WARN] {MINI_WARNING}" in result.stderr
+    assert "SMART_EMBEDDER_API_TOKENS is empty" not in result.stderr
+    assert "left-over-secret" not in result.stderr + result.stdout

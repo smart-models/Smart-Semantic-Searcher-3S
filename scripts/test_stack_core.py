@@ -29,17 +29,21 @@ from scripts.stack_core import (
     parse_input,
     render_shell,
     resolve_gpu_request,
+    resolve_settings,
+    running_services,
     select_gpu,
 )
 
 COMPOSE = "/repo/compose.yml"
 ENV_FILE = "/repo/.env"
 OVERLAY = "/repo/compose.embedder-private.yml"
+MINI_OVERLAY = "/repo/compose.mini.yml"
 
 BASE_INTENT = {
     "compose-file": COMPOSE,
     "env-file": ENV_FILE,
     "embedder-private-file": OVERLAY,
+    "mini-overlay-file": MINI_OVERLAY,
 }
 
 
@@ -390,6 +394,8 @@ def test_up_plan_matrix(hardware, model, embedder_only, mcp, published):
             "gpu",
             "--profile",
             "qdrant",
+            "--profile",
+            "mini",
             "rm",
             "--stop",
             "--force",
@@ -413,6 +419,42 @@ def test_up_plan_matrix(hardware, model, embedder_only, mcp, published):
     assert [step.argv for step in plan.steps] == expected
     assert plan.environment["SMART_EMBEDDER_PROFILE"] == model
     assert plan.warn_if_gpu is (hardware == "gpu")
+
+
+#: The argv each single-step command plans today for a standard model profile,
+#: written out by hand rather than derived from the planner: these pin the
+#: behaviour the mini profile must leave untouched.
+STANDARD_COMMAND_TAILS = {
+    "build": ["build"],
+    "config": ["config"],
+    "pull": ["pull", "--ignore-buildable", "--ignore-pull-failures"],
+    "restart": [
+        "restart",
+        "middleware",
+        "smart-embedder-{hardware}",
+        "smart-qdrant-mcp",
+    ],
+}
+
+
+@pytest.mark.parametrize("command", ["build", "config", "pull", "restart"])
+@pytest.mark.parametrize("hardware", ["cpu", "gpu"])
+@pytest.mark.parametrize("profile", ["basic", "advanced"])
+def test_standard_command_argv_is_unchanged(command, hardware, profile):
+    """Basic and advanced keep the exact argv they had before the mini profile."""
+    plan = plan_for(
+        command,
+        environment={"SMART_EMBEDDER_PROFILE": profile},
+        hardware=hardware,
+    )
+    tail = [
+        argument.format(hardware=hardware)
+        for argument in STANDARD_COMMAND_TAILS[command]
+    ]
+    assert [step.argv for step in plan.steps] == [
+        [*expected_base(), "--profile", hardware, *tail]
+    ]
+    assert plan.environment["SMART_EMBEDDER_PROFILE"] == profile
 
 
 def test_embedder_only_and_no_mcp_do_not_both_scale():
@@ -1051,3 +1093,381 @@ def test_compose_passes_hnsw_inline_storage_without_a_default():
     environment = compose["services"]["middleware"]["environment"]
     assert "HNSW_INLINE_STORAGE" in environment
     assert environment["HNSW_INLINE_STORAGE"] is None
+
+
+# --- the mini model profile ------------------------------------------------
+#
+# Under SMART_EMBEDDER_PROFILE=mini the middleware embeds in-process: no Smart
+# Embedder runs, so the plan swaps the hardware profile for the `mini` Compose
+# profile and adds compose.mini.yml, whose middleware depends on
+# middleware-init-mini. The hardware is always cpu.
+
+MINI_ERROR = "The mini profile runs on cpu only; use 'up cpu mini'."
+EMBEDDER_ONLY_MINI_ERROR = (
+    "EMBEDDER_ONLY=true has no embedder to keep under the mini profile."
+)
+SMART_EMBEDDER_SERVICES = [
+    "smart-embedder-cpu",
+    "smart-embedder-gpu",
+    "smart-embedder-init-cpu",
+    "smart-embedder-init-gpu",
+]
+ALL_PROFILES = [
+    "--profile",
+    "cpu",
+    "--profile",
+    "gpu",
+    "--profile",
+    "qdrant",
+    "--profile",
+    "mini",
+]
+
+
+def expected_mini_base():
+    """Return the Compose prefix of every mini step: the overlay, never private."""
+    return [*expected_base(), "--file", MINI_OVERLAY]
+
+
+def mini_plan(command="up", environment=None, **intent):
+    """Build a plan whose model profile is mini, chosen on the command line."""
+    intent.setdefault("hardware", "cpu")
+    return plan_for(command, environment, **{"embedder-profile": "mini", **intent})
+
+
+MINI_MATRIX = list(
+    itertools.product(
+        (True, False),  # mcp enabled
+        (True, False),  # embedder port published (ignored under mini)
+        (False, True),  # bundled qdrant
+    )
+)
+
+
+@pytest.mark.parametrize("mcp,published,bundled", MINI_MATRIX)
+def test_mini_up_plan_matrix(mcp, published, bundled):
+    """`up cpu mini` builds, clears the Smart Embedder, starts, and never tunes."""
+    plan = mini_plan(
+        "up",
+        environment=QDRANT_ON if bundled else None,
+        **{
+            "mcp-server-enabled": str(mcp).lower(),
+            "expose-embedder-port": str(published).lower(),
+        },
+    )
+    base = expected_mini_base()
+    profiles = ["--profile", "mini"] + (["--profile", "qdrant"] if bundled else [])
+    removed = SMART_EMBEDDER_SERVICES + ([] if bundled else ["qdrant-init", "qdrant"])
+    up_argv = [*base, *profiles, "up", "--detach", "--no-build"]
+    if not mcp:
+        up_argv += ["--scale", "smart-qdrant-mcp=0"]
+
+    assert [step.argv for step in plan.steps] == [
+        [*base, *profiles, "build"],
+        [*base, *ALL_PROFILES, "rm", "--stop", "--force", *removed],
+        up_argv,
+    ]
+    assert plan.environment["SMART_EMBEDDER_PROFILE"] == "mini"
+    assert plan.resolved["hardware"] == "cpu"
+    assert plan.resolved["embedder_profile"] == "mini"
+    assert plan.warn_if_gpu is False
+    assert ("QDRANT_URL" in plan.environment) is bundled
+
+
+def test_mini_wait_reaches_only_the_up_step():
+    """--wait keeps its meaning under mini: the last step, and no other."""
+    plan = mini_plan("up", wait="true")
+    assert argv_of(plan, -1)[-3:] == ["--wait", "--wait-timeout", "1800"]
+    assert all("--wait" not in step.argv for step in plan.steps[:-1])
+
+
+def test_mini_no_build_omits_the_build_step():
+    """--no-build drops the build step under mini exactly as it does elsewhere."""
+    plan = mini_plan("up", **{"no-build": "true"})
+    assert len(plan.steps) == 2
+    assert all("build" not in step.argv for step in plan.steps)
+
+
+@pytest.mark.parametrize("command", ["up", "config", "build", "pull", "restart"])
+def test_mini_rejects_gpu(command):
+    """A gpu on the command line, or in STACK_PROFILE, is refused under mini."""
+    with pytest.raises(ConfigurationError) as error:
+        mini_plan(command, hardware="gpu")
+    assert str(error.value) == MINI_ERROR
+    with pytest.raises(ConfigurationError) as error:
+        plan_for(
+            command,
+            environment={"STACK_PROFILE": "gpu", "SMART_EMBEDDER_PROFILE": "mini"},
+        )
+    assert str(error.value) == MINI_ERROR
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        GpuProbe("ok", (SMALL_GPU, LARGE_GPU)),
+        GpuProbe("error", reason="timeout"),
+        GpuProbe("tool_missing"),
+        None,
+    ],
+)
+def test_mini_auto_resolves_to_cpu_without_probing_the_gpu(probe):
+    """`up auto mini` is cpu whatever discovery found, and says so."""
+    plan = build_plan(
+        {"SMART_EMBEDDER_PROFILE": "advanced", "STACK_GPU_DEVICE": "1"},
+        {
+            **BASE_INTENT,
+            "command": "up",
+            "hardware": "auto",
+            "embedder-profile": "mini",
+            "gpu-overlay-file": GPU_OVERLAY,
+        },
+        gpu_probe=probe,
+    )
+    assert plan.resolved["hardware"] == "cpu"
+    assert plan.environment["SMART_EMBEDDER_PROFILE"] == "mini"
+    assert "STACK_GPU_DEVICE" not in plan.environment
+    assert "gpu_uuid" not in plan.resolved
+    assert all(GPU_OVERLAY not in step.argv for step in plan.steps)
+    assert "auto resolved to cpu for the mini profile" in plan.messages
+    assert not any("Startup plan" in message for message in plan.messages)
+    assert plan.warnings == []
+    assert plan.warn_if_gpu is False
+
+
+def test_mini_auto_refuses_an_explicit_gpu_device():
+    """Naming a GPU for a cpu-only profile is refused, never ignored."""
+    with pytest.raises(ConfigurationError) as error:
+        gpu_plan(**{"embedder-profile": "mini", "gpu-device": "1"})
+    assert str(error.value) == MINI_ERROR
+
+
+def test_auto_with_mini_in_the_env_file_keeps_the_automatic_model():
+    """`auto` ignores the environment's model, mini included, as documented."""
+    plan = gpu_plan({"SMART_EMBEDDER_PROFILE": "mini"})
+    assert plan.resolved["hardware"] == "gpu"
+    assert plan.environment["SMART_EMBEDDER_PROFILE"] == "advanced"
+
+
+@pytest.mark.parametrize(
+    "environment,intent",
+    [
+        ({"EMBEDDER_ONLY": "true"}, {}),
+        ({}, {"flag-embedder-only": "true"}),
+        ({}, {"embedder-only": "true"}),
+    ],
+)
+def test_mini_rejects_embedder_only(environment, intent):
+    """With no Smart Embedder, an embedder-only stack would be empty."""
+    with pytest.raises(ConfigurationError) as error:
+        mini_plan("up", environment=environment, **intent)
+    assert str(error.value) == EMBEDDER_ONLY_MINI_ERROR
+
+
+def test_mini_rejects_a_forced_autotune():
+    """A forced calibration has no Smart Embedder to prepare under mini."""
+    with pytest.raises(ConfigurationError, match="mini profile"):
+        mini_plan("up", **{"force-autotune": "true", "autotune": "quick"})
+
+
+def test_mini_up_removes_smart_embedder_services():
+    """Leftovers of a standard run go, and nothing else names an embedder."""
+    plan = mini_plan("up")
+    removal = argv_of(plan, 1)
+    assert removal[removal.index("rm") + 3 :][:4] == SMART_EMBEDDER_SERVICES
+    for step in (plan.steps[0], plan.steps[-1]):
+        assert not any(argument.startswith("smart-embedder") for argument in step.argv)
+        assert "cpu" not in step.argv and "gpu" not in step.argv
+    assert not any(
+        operation in step.argv for step in plan.steps for operation in ("stop", "run")
+    )
+
+
+@pytest.mark.parametrize("command", ["up", "config", "build", "pull", "restart"])
+def test_mini_skips_the_embedder_private_overlay(command):
+    """EXPOSE_SMART_EMBEDDER_PORT=false has no embedder to withdraw under mini."""
+    for intent in (
+        {"expose-embedder-port": "false"},
+        {"flag-private-embedder": "true"},
+    ):
+        plan = mini_plan(command, **intent)
+        for step in plan.steps:
+            assert OVERLAY not in step.argv
+            assert step.argv[: len(expected_mini_base())] == expected_mini_base()
+
+
+def test_mini_requires_its_overlay_path():
+    """The launcher must say where compose.mini.yml is, as for the GPU overlay."""
+    intent = {**BASE_INTENT, "command": "up", "hardware": "cpu"}
+    intent["embedder-profile"] = "mini"
+    del intent["mini-overlay-file"]
+    with pytest.raises(ConfigurationError, match="overlay"):
+        build_plan({}, intent)
+
+
+def test_mini_is_selected_by_the_cli_word():
+    """`up cpu mini` selects the profile whatever .env says."""
+    plan = plan_for(
+        "up",
+        environment={"SMART_EMBEDDER_PROFILE": "advanced"},
+        hardware="cpu",
+        **{"embedder-profile": "MINI"},
+    )
+    assert plan.resolved["embedder_profile"] == "mini"
+    assert argv_of(plan, -1)[: len(expected_mini_base()) + 2] == [
+        *expected_mini_base(),
+        "--profile",
+        "mini",
+    ]
+
+
+def test_mini_is_selected_by_the_env_file():
+    """SMART_EMBEDDER_PROFILE=mini in .env is the same as the CLI word."""
+    from_env = plan_for(
+        "up", environment={"SMART_EMBEDDER_PROFILE": "mini"}, hardware="cpu"
+    )
+    from_cli = mini_plan("up")
+    assert [step.argv for step in from_env.steps] == [
+        step.argv for step in from_cli.steps
+    ]
+    assert from_env.resolved == from_cli.resolved
+
+
+def test_cli_profile_beats_env_mini():
+    """.env mini plus `up cpu basic` is the standard basic plan, byte for byte."""
+    overridden = plan_for(
+        "up",
+        environment={"SMART_EMBEDDER_PROFILE": "mini"},
+        hardware="cpu",
+        **{"embedder-profile": "basic"},
+    )
+    standard = plan_for("up", hardware="cpu", **{"embedder-profile": "basic"})
+    assert [step.argv for step in overridden.steps] == [
+        step.argv for step in standard.steps
+    ]
+    assert overridden.environment["SMART_EMBEDDER_PROFILE"] == "basic"
+
+
+MINI_COMMAND_TAILS = {
+    "build": ["build"],
+    "config": ["config"],
+    "pull": ["pull", "--ignore-buildable", "--ignore-pull-failures"],
+}
+
+
+@pytest.mark.parametrize("command", ["build", "config", "pull"])
+def test_mini_commands_add_the_overlay_and_the_profile(command):
+    """build, config and pull read mini from .env and add overlay and profile."""
+    plan = plan_for(
+        command, environment={"SMART_EMBEDDER_PROFILE": "mini"}, hardware="cpu"
+    )
+    assert [step.argv for step in plan.steps] == [
+        [*expected_mini_base(), "--profile", "mini", *MINI_COMMAND_TAILS[command]]
+    ]
+    assert not any(
+        argument.startswith("smart-embedder") for argument in argv_of(plan, 0)
+    )
+
+
+def test_mini_restart_argv_is_exact():
+    """`restart` names the middleware and the MCP server, and no embedder."""
+    plan = plan_for(
+        "restart", environment={"SMART_EMBEDDER_PROFILE": "mini"}, hardware="cpu"
+    )
+    assert [step.argv for step in plan.steps] == [
+        [
+            *expected_mini_base(),
+            "--profile",
+            "mini",
+            "restart",
+            "middleware",
+            "smart-qdrant-mcp",
+        ]
+    ]
+
+
+def test_mini_restart_with_bundled_qdrant_and_mcp_disabled():
+    """A bundled Qdrant leads the list; a disabled MCP server is left out."""
+    plan = plan_for(
+        "restart",
+        environment={**QDRANT_ON, "SMART_EMBEDDER_PROFILE": "mini"},
+        hardware="cpu",
+        **{"flag-no-mcp": "true"},
+    )
+    assert argv_of(plan, 0) == [
+        *expected_mini_base(),
+        "--profile",
+        "mini",
+        "--profile",
+        "qdrant",
+        "restart",
+        "qdrant",
+        "middleware",
+    ]
+
+
+@pytest.mark.parametrize("mcp", ["true", "false"])
+@pytest.mark.parametrize("bundled", [False, True])
+def test_running_services_never_names_a_smart_embedder_under_mini(mcp, bundled):
+    """The service list is qdrant?, middleware, smart-qdrant-mcp? -- in order."""
+    settings = resolve_settings(
+        {
+            **(QDRANT_ON if bundled else {}),
+            "SMART_EMBEDDER_PROFILE": "mini",
+            "MCP_SERVER_ENABLED": mcp,
+        },
+        {**BASE_INTENT, "command": "restart", "hardware": "cpu"},
+    )
+    expected = (["qdrant"] if bundled else []) + ["middleware"]
+    if mcp == "true":
+        expected.append("smart-qdrant-mcp")
+    assert running_services(settings) == expected
+
+
+def test_mini_urls_publish_no_smart_embedder():
+    """`urls` under mini lists the middleware and the MCP server only."""
+    plan = plan_for(
+        "urls",
+        environment={
+            "SMART_EMBEDDER_PROFILE": "mini",
+            "EXPOSE_SMART_EMBEDDER_PORT": "false",
+        },
+    )
+    summary = "\n".join(plan.summary)
+    assert "http://127.0.0.1:6336" in summary
+    assert "http://127.0.0.1:6337" in summary
+    assert ":8010" not in summary
+    assert "EXPOSE_SMART_EMBEDDER_PORT" not in summary
+    assert "Smart Embedder" not in summary
+
+
+def test_mini_up_ends_on_the_mini_endpoint_summary():
+    """The summary `up` ends on is the same one `urls` prints."""
+    plan = mini_plan("up")
+    assert ":8010" not in "\n".join(plan.summary)
+    assert plan.summary[-1].startswith("Next:")
+
+
+def test_mini_plan_survives_the_shell_rendering():
+    """The bash launcher reads the mini plan through the same line format."""
+    plan = mini_plan("up")
+    rendered = render_shell(plan)
+    arguments = [
+        line[len("arg ") :] for line in rendered.splitlines() if line.startswith("arg ")
+    ]
+    assert arguments == [argument for step in plan.steps for argument in step.argv]
+    assert "resolved embedder_profile=mini" in rendered.splitlines()
+
+
+def test_invalid_model_word_names_all_three_profiles():
+    """The refusal lists mini alongside the two Smart Embedder profiles."""
+    with pytest.raises(ConfigurationError) as error:
+        plan_for("up", hardware="cpu", **{"embedder-profile": "medium"})
+    assert "'mini'" in str(error.value)
+
+
+def test_mini_plans_no_smart_embedder_cpu_budget():
+    """The Smart Embedder CPU budget is not planned: mini runs none."""
+    plan = mini_plan("up")
+    assert "STACK_EMBEDDER_CPU_QUOTA" not in plan.environment
+    assert "SMART_EMBEDDER_NATIVE_THREADS" not in plan.environment
