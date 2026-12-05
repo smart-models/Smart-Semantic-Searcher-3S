@@ -59,6 +59,7 @@ from qdrant_middleware.repositories.qdrant_collections import (
     ensure_payload_indexes,
     ensure_source_id_index,
     is_transient_qdrant,
+    is_transient_qdrant_read,
     qdrant_error_status,
     sample_payload_keys,
 )
@@ -89,7 +90,9 @@ _STALE_DELETE_CHUNK = 1000
 _CLEAR_PAYLOAD_KEY_SAMPLE = 1000
 
 
-async def _qdrant(operation, description: str, settings: Settings | None = None):
+async def _qdrant(
+    operation, description: str, settings: Settings | None = None, *, read_only=False
+):
     """Run an idempotent Qdrant op with transient-failure retries.
 
     Any failure remaining after the retry budget is exhausted is mapped to an
@@ -109,7 +112,7 @@ async def _qdrant(operation, description: str, settings: Settings | None = None)
     try:
         return await retry_async(
             operation,
-            should_retry=is_transient_qdrant,
+            should_retry=is_transient_qdrant_read if read_only else is_transient_qdrant,
             description=description,
             **retry_kwargs,
         )
@@ -151,6 +154,7 @@ async def _retrieve_point_or_404(
         ),
         "retrieve point",
         settings=settings,
+        read_only=True,
     )
     if not results:
         raise HTTPException(
@@ -196,6 +200,7 @@ async def _existing_point_ids(
         ),
         "retrieve existing point ids",
         settings=settings,
+        read_only=True,
     )
     return {r.id for r in results}
 
@@ -1136,6 +1141,7 @@ async def _source_ids_before_ingest(
         ),
         "scroll source ids",
         settings=settings,
+        read_only=True,
     )
 
 
@@ -1433,6 +1439,7 @@ async def count_points(
         ),
         "count points",
         settings,
+        read_only=True,
     )
     http_request.state.log_points = result.count
     return CountPointsResponse(
@@ -1472,7 +1479,7 @@ async def facet_points(
             ),
             attempts=settings.retry_max_attempts,
             base_delay=settings.retry_base_delay,
-            should_retry=is_transient_qdrant,
+            should_retry=is_transient_qdrant_read,
             description="facet points",
         )
     except UnexpectedResponse as exc:
@@ -1556,6 +1563,7 @@ async def scroll_points(
         ),
         "scroll points",
         settings,
+        read_only=True,
     )
     if request.include_total:
         (points, next_offset), count_result = await asyncio.gather(
@@ -1568,6 +1576,7 @@ async def scroll_points(
                 ),
                 "count filtered points",
                 settings,
+                read_only=True,
             ),
         )
         total = count_result.count
@@ -1700,6 +1709,7 @@ async def export_collection(
         lambda: client.count(collection_name=collection_name, exact=True),
         "count points for export",
         settings,
+        read_only=True,
     )
     if count_result.count > settings.export_max_points:
         raise HTTPException(
@@ -1720,7 +1730,7 @@ async def export_collection(
             max_points=settings.export_max_points,
             max_bytes=settings.export_max_bytes,
             run=lambda operation, description: _qdrant(
-                operation, description, settings
+                operation, description, settings, read_only=True
             ),
         )
     except ExportLimitExceeded as exc:
@@ -1991,6 +2001,7 @@ async def retrieve_points(
         ),
         "retrieve points",
         settings=settings,
+        read_only=True,
     )
     http_request.state.log_points = len(results)
     return RetrievePointsResponse(
@@ -2140,6 +2151,7 @@ async def delete_points_by_filter(
             ),
             "count filtered points",
             settings=settings,
+            read_only=True,
         )
         matched = count_result.count
         await _qdrant(
@@ -2348,6 +2360,7 @@ async def _resolve_payload_filter(
         ),
         "count filtered points",
         settings=settings,
+        read_only=True,
     )
     return payload_filter, count_result.count
 

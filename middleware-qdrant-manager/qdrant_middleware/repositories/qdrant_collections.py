@@ -260,6 +260,13 @@ def is_transient_qdrant(exc: Exception) -> bool:
     )
 
 
+def is_transient_qdrant_read(exc: Exception) -> bool:
+    """Classify wrapped transport errors for operations safe to replay."""
+    while isinstance(exc, ResponseHandlingException):
+        exc = exc.source
+    return is_transient_qdrant(exc)
+
+
 def _is_already_exists(exc: Exception) -> bool:
     """Return whether a Qdrant error reports an already-existing resource."""
     status = getattr(exc, "status_code", None)
@@ -406,7 +413,7 @@ async def _get_collection_info(
             lambda: client.get_collection(collection_name),
             attempts=settings.retry_max_attempts,
             base_delay=settings.retry_base_delay,
-            should_retry=is_transient_qdrant,
+            should_retry=is_transient_qdrant_read,
             description="qdrant.get_collection",
         )
     except UnexpectedResponse as exc:
@@ -660,7 +667,7 @@ async def list_collections(client: AsyncQdrantClient, settings: Settings | None 
         lambda: client.get_collections(),
         attempts=resolved_settings.retry_max_attempts,
         base_delay=resolved_settings.retry_base_delay,
-        should_retry=is_transient_qdrant,
+        should_retry=is_transient_qdrant_read,
         description="qdrant.get_collections",
     )
 
@@ -865,7 +872,7 @@ async def sample_payload_keys(
         ),
         attempts=resolved_settings.retry_max_attempts,
         base_delay=resolved_settings.retry_base_delay,
-        should_retry=is_transient_qdrant,
+        should_retry=is_transient_qdrant_read,
         description="qdrant.scroll_payload_keys",
     )
     keys = {key for point in points for key in (point.payload or {})}
@@ -1119,7 +1126,7 @@ async def align_strict_mode_configs(
             lambda name=name: client.get_collection(name),
             attempts=resolved_settings.retry_max_attempts,
             base_delay=resolved_settings.retry_base_delay,
-            should_retry=is_transient_qdrant,
+            should_retry=is_transient_qdrant_read,
             description="qdrant.get_collection",
         )
         strict = getattr(info.config, "strict_mode_config", None)

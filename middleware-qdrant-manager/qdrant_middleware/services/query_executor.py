@@ -20,7 +20,7 @@ from qdrant_middleware.core.config import Settings
 from qdrant_middleware.schemas.embedding_contract import ActiveVectorNames
 from qdrant_middleware.repositories.qdrant_collections import (
     collection_has_quantization,
-    is_transient_qdrant,
+    is_transient_qdrant_read,
 )
 from qdrant_middleware.services.filter_builder import build_qdrant_filter
 from qdrant_middleware.services.payload_paths import qdrant_payload_selector
@@ -586,7 +586,7 @@ async def run_hybrid_query(
             _do,
             attempts=settings.retry_max_attempts,
             base_delay=settings.retry_base_delay,
-            should_retry=is_transient_qdrant,
+            should_retry=is_transient_qdrant_read,
             description="Qdrant hybrid query",
         )
     except Exception as e:
