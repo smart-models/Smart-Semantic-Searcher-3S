@@ -79,7 +79,7 @@ make a cloud-hosted agent private.
   port are each a switch, so you run only the modules you use and nothing
   unused stays reachable. All three model profiles use the same search API.
   With `basic` and `advanced`, Smart Embedder handles embedding and reranking.
-  With `mini`, the middleware runs a small Qwen model on CPU, Qdrant handles
+  With `mini`, the middleware runs a small Harrier model on CPU, Qdrant handles
   keyword matching with BM25, and you get the fused results without a reranker.
   Collections remember the profile that created them. A reindex job carries
   them across when you switch.

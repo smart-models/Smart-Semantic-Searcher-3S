@@ -360,7 +360,7 @@ def _validate_dense_schema(
 ) -> list[SchemaFinding]:
     """Validate dense vector config and its HNSW settings."""
     expected_name = vector_name or settings.dense_vector_name
-    expected_dimension = dimension or settings.dense_dim
+    expected_dimension = dimension or settings.effective_dense_dim
     dense_cfg = _get_named_config(cfg.params.vectors, expected_name)
     if dense_cfg is None:
         return [

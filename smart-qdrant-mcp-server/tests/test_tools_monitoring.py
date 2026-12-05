@@ -104,7 +104,7 @@ MINI_HEALTH = {
     **HEALTH,
     "embedder_profile": "mini",
     "embedder_models": {
-        "dense": "Qwen/Qwen3-Embedding-0.6B",
+        "dense": "microsoft/harrier-oss-v1-270m",
         "sparse": "qdrant/bm25",
         "colbert": None,
         "reranker": None,

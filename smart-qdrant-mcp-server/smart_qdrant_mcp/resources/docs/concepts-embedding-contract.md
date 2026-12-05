@@ -22,11 +22,10 @@ service:
 The third runs inside the middleware itself, CPU only, with no Smart
 Embedder container:
 
-- **`mini`**: `Qwen/Qwen3-Embedding-0.6B` (fp32 ONNX) for dense vectors,
-  reading only the first 1024 tokens of each chunk, and BM25 for the sparse
-  side, computed by Qdrant from the full text. No reranker and no ColBERT.
-  The dense model shares its name with `advanced`'s, but the contract is a
-  different one: the profile, the runtime and the sparse encoding differ.
+- **`mini`**: `microsoft/harrier-oss-v1-270m` (fp32 ONNX) for dense
+  vectors of 640 dimensions, reading only the first 1024 tokens of each
+  chunk, and BM25 for the sparse side, computed by Qdrant from the full
+  text. No reranker and no ColBERT.
 
 ## Why this is a contract, not a tuning knob
 

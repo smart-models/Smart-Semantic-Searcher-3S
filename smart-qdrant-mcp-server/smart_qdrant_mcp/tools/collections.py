@@ -600,8 +600,8 @@ def register(mcp: MCPServer, ctx: ToolContext) -> None:
 
         Vector dimension, distance metric and the vector names are NOT
         settable here and have no parameter: the schema follows the active
-        embedding profile (dense dimension 1024 under every profile: basic,
-        advanced and mini). A collection that needs a different dimension
+        embedding profile (dense dimension 1024 under basic and advanced,
+        640 under mini). A collection that needs a different dimension
         needs a different embedder, not a different argument. The mini
         profile computes BM25 in Qdrant, which needs the IDF modifier, so it
         refuses ``sparse_idf=false`` with 422 ``sparse_idf_required``.

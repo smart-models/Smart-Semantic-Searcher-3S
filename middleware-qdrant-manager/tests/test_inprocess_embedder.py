@@ -116,7 +116,7 @@ async def test_document_embedding_has_no_prompt_and_a_bm25_document(tmp_path):
     assert results[0].sparse == Document(
         text="ciao mondo", model="qdrant/bm25", options=dict(BM25_OPTIONS)
     )
-    assert len(results[0].dense) == 1024
+    assert len(results[0].dense) == MINI_DENSE_DIMENSION
     assert all(isinstance(value, float) for value in results[0].dense)
     contract = build_mini_contract()
     assert results[0].contract_fingerprint == contract.fingerprint
@@ -532,27 +532,80 @@ def test_numpy_like_vectors_are_converted_to_float_lists():
     assert client_module._as_float_list((3, 4)) == [3.0, 4.0]
 
 
-async def test_long_text_is_limited_to_max_tokens(tmp_path, monkeypatch):
+class _FakeTokenizer:
+    """Records how the factory configures the ``tokenizers`` tokenizer."""
+
+    loaded_from: list[str] = []
+
+    def __init__(self):
+        self.truncation = None
+        self.padding = None
+
+    @classmethod
+    def from_file(cls, path):
+        cls.loaded_from.append(path)
+        return cls()
+
+    def token_to_id(self, token):
+        return {"<pad>": 0}.get(token)
+
+    def enable_truncation(self, **kwargs):
+        self.truncation = kwargs
+
+    def enable_padding(self, **kwargs):
+        self.padding = kwargs
+
+
+def _install_fake_fastembed(monkeypatch) -> list:
+    """Replace ``fastembed`` and ``tokenizers`` with recording doubles.
+
+    Returns:
+        The list each constructed model is appended to.
+    """
     constructed = []
-    truncations = []
 
-    class FakeTokenizer:
-        truncation = {"direction": "right", "max_length": 512}
+    class CustomTextEmbedding:
+        """Mimics the base: it loads the tokenizer from the model directory."""
 
-        def enable_truncation(self, **kwargs):
-            truncations.append(kwargs)
+        def __init__(self, model_name, **kwargs):
+            constructed.append(self)
+            self.model_name = model_name
+            self.kwargs = kwargs
+            self._load_tokenizer(Path(kwargs["specific_model_path"]))
 
-    class FakeTextEmbedding:
-        def __init__(self, *args, **kwargs):
-            constructed.append((args, kwargs))
-            self.model = types.SimpleNamespace(tokenizer=FakeTokenizer())
-
-        def embed(self, texts, batch_size=None):
+        def embed(self, texts, batch_size):
             return [[0.1] * MINI_DENSE_DIMENSION for _ in texts]
 
-    fake_module = types.ModuleType("fastembed")
-    fake_module.TextEmbedding = FakeTextEmbedding
-    monkeypatch.setitem(sys.modules, "fastembed", fake_module)
+    modules = {
+        "fastembed": types.ModuleType("fastembed"),
+        "fastembed.common": types.ModuleType("fastembed.common"),
+        "fastembed.common.model_description": types.ModuleType(
+            "fastembed.common.model_description"
+        ),
+        "fastembed.text": types.ModuleType("fastembed.text"),
+        "fastembed.text.custom_text_embedding": types.ModuleType(
+            "fastembed.text.custom_text_embedding"
+        ),
+        "tokenizers": types.ModuleType("tokenizers"),
+    }
+    description = modules["fastembed.common.model_description"]
+    description.DenseModelDescription = types.SimpleNamespace
+    description.ModelSource = types.SimpleNamespace
+    description.PoolingType = types.SimpleNamespace(DISABLED="DISABLED")
+    custom = modules["fastembed.text.custom_text_embedding"]
+    custom.CustomTextEmbedding = CustomTextEmbedding
+    custom.PostprocessingConfig = types.SimpleNamespace
+    modules["tokenizers"].Tokenizer = _FakeTokenizer
+    _FakeTokenizer.loaded_from = []
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    return constructed
+
+
+async def test_default_factory_runs_the_pooled_onnx_output_on_cpu(
+    tmp_path, monkeypatch
+):
+    constructed = _install_fake_fastembed(monkeypatch)
     _mark_prepared(tmp_path)
 
     embedder = InProcessEmbedder(_settings(tmp_path))
@@ -560,21 +613,48 @@ async def test_long_text_is_limited_to_max_tokens(tmp_path, monkeypatch):
     await _wait_ready(embedder)
 
     assert embedder.ready, embedder.load_error
-    assert constructed == [
-        (
-            (MINI_DENSE_MODEL,),
-            {
-                "specific_model_path": str(model_path(tmp_path)),
-                "local_files_only": True,
-                "providers": ["CPUExecutionProvider"],
-                "threads": 3,
-            },
-        )
-    ]
-    assert truncations == [{"max_length": MINI_MAX_TOKENS, "direction": "right"}]
-    assert MINI_MAX_TOKENS == 1024
+    [model] = constructed
+    assert model.model_name == MINI_DENSE_MODEL
+    assert model.kwargs == {
+        "specific_model_path": str(model_path(tmp_path)),
+        "local_files_only": True,
+        "providers": ["CPUExecutionProvider"],
+        "threads": 3,
+    }
+    [registered] = type(model).SUPPORTED_MODELS
+    assert registered.model == MINI_DENSE_MODEL
+    assert registered.sources.hf == "onnx-community/harrier-oss-v1-270m-ONNX"
+    assert registered.model_file == "onnx/model.onnx"
+    assert registered.additional_files == ["onnx/model.onnx_data"]
+    assert registered.dim == MINI_DENSE_DIMENSION == 640
+    postprocessing = type(model).POSTPROCESSING_MAPPING[MINI_DENSE_MODEL]
+    assert postprocessing.pooling == "DISABLED"
+    assert postprocessing.output_name == "sentence_embedding"
+    assert postprocessing.normalization is True
     results = await embedder.embed(["x"])
     assert len(results[0].dense) == MINI_DENSE_DIMENSION
+    await embedder.close()
+
+
+async def test_long_text_is_limited_to_max_tokens(tmp_path, monkeypatch):
+    constructed = _install_fake_fastembed(monkeypatch)
+    _mark_prepared(tmp_path)
+
+    embedder = InProcessEmbedder(_settings(tmp_path))
+    embedder.start_loading()
+    await _wait_ready(embedder)
+
+    assert embedder.ready, embedder.load_error
+    tokenizer = constructed[0].tokenizer
+    assert _FakeTokenizer.loaded_from == [str(model_path(tmp_path) / "tokenizer.json")]
+    assert tokenizer.truncation == {"max_length": MINI_MAX_TOKENS, "direction": "right"}
+    assert MINI_MAX_TOKENS == 1024
+    assert tokenizer.padding == {
+        "direction": "right",
+        "pad_id": 0,
+        "pad_token": "<pad>",
+    }
+    assert constructed[0].special_token_to_id == {}
     await embedder.close()
 
 
@@ -583,6 +663,7 @@ def test_client_module_imports_without_fastembed():
         """
 import sys
 sys.modules["fastembed"] = None
+sys.modules["tokenizers"] = None
 import qdrant_middleware.inprocess.client as client
 assert hasattr(client, "InProcessEmbedder")
 assert not any(

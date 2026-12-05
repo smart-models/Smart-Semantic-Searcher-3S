@@ -9,11 +9,18 @@ from pydantic import ValidationError
 from qdrant_client.models import Modifier
 
 from qdrant_middleware.core.config import Settings
+from qdrant_middleware.inprocess.profile import MINI_DENSE_DIMENSION
 from qdrant_middleware.main import create_app
+from qdrant_middleware.repositories import qdrant_collections
 from qdrant_middleware.schemas.collections import CollectionSchema
-from qdrant_middleware.services.collection_schema import _sparse_vector_params
+from qdrant_middleware.services.collection_schema import (
+    _sparse_vector_params,
+    _validate_schema,
+)
 from qdrant_middleware.services.query_executor import QueryRequest
 from qdrant_middleware.services.vector_reindex import VectorReindexManager
+from test_collections_runtime_behaviour import RecordingCreateClient
+from test_schema_structural_validation import _collection_info
 from test_vector_reindex import _Embedder, _Qdrant, _wait_for_worker
 
 
@@ -78,6 +85,68 @@ def test_inprocess_forces_sparse_idf():
 def test_standard_effective_sparse_idf_follows_the_setting():
     assert make_settings(SPARSE_IDF="true").effective_sparse_idf is True
     assert make_settings(SPARSE_IDF="false").effective_sparse_idf is False
+
+
+def test_inprocess_dense_dim_is_the_model_output_whatever_dense_dim_says():
+    settings = make_settings(EMBEDDING_BACKEND="inprocess", DENSE_DIM="1024")
+
+    assert MINI_DENSE_DIMENSION == 640
+    assert settings.effective_dense_dim == MINI_DENSE_DIMENSION
+
+
+def test_standard_effective_dense_dim_follows_the_setting():
+    assert make_settings().effective_dense_dim == 1024
+    assert make_settings(DENSE_DIM="768").effective_dense_dim == 768
+
+
+async def test_inprocess_collection_is_created_at_the_model_dimension():
+    settings = make_settings(EMBEDDING_BACKEND="inprocess", DENSE_DIM="1024")
+    client = RecordingCreateClient()
+
+    await qdrant_collections.create_collection(
+        client, "demo", recreate=False, schema=CollectionSchema(), settings=settings
+    )
+
+    dense = client.create_kwargs["vectors_config"][settings.dense_vector_name]
+    assert dense.size == MINI_DENSE_DIMENSION
+
+
+async def test_standard_collection_is_created_at_dense_dim():
+    settings = make_settings(DENSE_DIM="768")
+    client = RecordingCreateClient()
+
+    await qdrant_collections.create_collection(
+        client, "demo", recreate=False, schema=CollectionSchema(), settings=settings
+    )
+
+    assert client.create_kwargs["vectors_config"]["dense"].size == 768
+
+
+def _dense_size_findings(settings: Settings, size: int, dimension=None) -> list:
+    info = _collection_info(settings=settings)
+    info.config.params.vectors[settings.dense_vector_name].size = size
+    return [
+        finding.message
+        for finding in _validate_schema(
+            info, CollectionSchema(), settings, dense_dimension=dimension
+        )
+        if finding.category == "dense" and finding.field == "size"
+    ]
+
+
+def test_inprocess_schema_expects_the_model_dimension_without_a_contract():
+    settings = make_settings(EMBEDDING_BACKEND="inprocess", DENSE_DIM="1024")
+
+    assert _dense_size_findings(settings, MINI_DENSE_DIMENSION) == []
+    assert _dense_size_findings(settings, 1024) == [
+        f"dense size mismatch: expected {MINI_DENSE_DIMENSION}, got 1024"
+    ]
+
+
+def test_inprocess_schema_follows_a_stored_contract_dimension():
+    settings = make_settings(EMBEDDING_BACKEND="inprocess")
+
+    assert _dense_size_findings(settings, 1024, dimension=1024) == []
 
 
 def test_unknown_backend_is_rejected():

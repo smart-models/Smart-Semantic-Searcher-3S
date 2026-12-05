@@ -10,25 +10,30 @@ from typing import Mapping
 
 MINI_PROFILE = "mini"
 
-# FastEmbed id of the fp32 model; the weights are fetched from the ONNX
-# repository below at the pinned commit.
-MINI_DENSE_MODEL = "Qwen/Qwen3-Embedding-0.6B"
-MINI_DENSE_REPOSITORY = "Qdrant/Qwen3-Embedding-0.6B-onnx"
-MINI_DENSE_REVISION = "af95f2c416ffe9379369ad64f9113e865db6112c"
+# Id the fp32 model is registered under in FastEmbed; the weights are fetched
+# from the ONNX repository below at the pinned commit. Its graph already
+# applies the model's last-token pooling and L2 normalization: the single
+# output ``sentence_embedding`` is the finished vector.
+MINI_DENSE_MODEL = "microsoft/harrier-oss-v1-270m"
+MINI_DENSE_REPOSITORY = "onnx-community/harrier-oss-v1-270m-ONNX"
+MINI_DENSE_REVISION = "d59c919d0159aea2c19ed7d04288fcdd048d0f9c"
 MINI_DENSE_FILES = (
     "config.json",
     "onnx/model.onnx",
     "onnx/model.onnx_data",
-    "special_tokens_map.json",
     "tokenizer.json",
     "tokenizer_config.json",
 )
-MINI_DENSE_DIMENSION = 1024
+MINI_DENSE_ONNX_FILE = "onnx/model.onnx"
+MINI_DENSE_ONNX_OUTPUT = "sentence_embedding"
+MINI_DENSE_DIMENSION = 640
+MINI_PAD_TOKEN = "<pad>"
 
-# Same instruction prompt the ADVANCED profile applies to Qwen3 queries.
+# The model's own ``web_search_query`` prompt (config_sentence_transformers.json
+# of microsoft/harrier-oss-v1-270m), trailing space included.
 MINI_QUERY_PROMPT = (
     "Instruct: Given a web search query, retrieve relevant passages "
-    "that answer the query\nQuery:"
+    "that answer the query\nQuery: "
 )
 MINI_MAX_TOKENS = 1024
 MINI_BATCH_SIZE = 1

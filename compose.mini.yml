@@ -25,6 +25,8 @@ services:
     # rest of the healthcheck are the base ones.
     healthcheck:
       start_period: 180s
-    # Spike: fp32 peak of 2578 MiB (2 x 1024 tokens) plus 30% headroom.
+    # Sized for the earlier 0.6B model (fp32 peak 2578 MiB plus 30% headroom)
+    # and kept: harrier-oss-v1-270m peaked at 859 MiB in its spike (1024-token
+    # passages, one at a time).
     mem_limit: 4g
     cpus: ${MINI_CPU_LIMIT:-4}

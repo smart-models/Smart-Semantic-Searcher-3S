@@ -137,3 +137,22 @@ def test_visible_limits_match_compose_for_the_named_runtime(attrs, label, setup)
 def test_default_metadata_is_required_not_only_parameterized_when_present():
     assert len(FACTS.defaults) == 13
     assert sum(setup is None for _, _, setup in FACTS.defaults) == 1
+
+
+def _mini_pin(name):
+    """Read one literal constant of the mini profile without importing it."""
+    profile = (
+        ROOT / "middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py"
+    ).read_text(encoding="utf-8")
+    match = re.search(rf'^{name} = "([^"]+)"', profile, re.M)
+    assert match is not None, name
+    return match.group(1)
+
+
+def test_guide_links_the_mini_model_at_its_pinned_revision():
+    """The mini pin lives in the middleware, not in model_revisions.py."""
+    repository = _mini_pin("MINI_DENSE_REPOSITORY")
+    revision = _mini_pin("MINI_DENSE_REVISION")
+    text = GUIDE.read_text(encoding="utf-8")
+    assert f"https://huggingface.co/{repository}/tree/{revision}" in text
+    assert f"<code>{revision[:8]}</code> · {repository}" in text

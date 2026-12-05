@@ -2,7 +2,9 @@
 # middleware.txt. Transitive pins live in
 # requirements/locks/middleware-mini-py311-linux.txt and are applied only
 # inside Docker builds. huggingface-hub is direct because the init container
-# calls snapshot_download itself.
+# calls snapshot_download itself; tokenizers is direct because the middleware
+# loads the mini model's tokenizer itself.
 fastembed==0.9.1
 onnxruntime==1.27.0
 huggingface-hub==1.33.0
+tokenizers==0.23.3

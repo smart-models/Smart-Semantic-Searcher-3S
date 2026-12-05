@@ -143,7 +143,7 @@ APP_RESOURCES: dict[str, tuple[str, str, str]] = {
         "Guide: the embedding models",
         "The app's own end-user guide to the three model profiles: which "
         "model fills the dense, sparse and reranking roles under basic "
-        "(BGE), advanced (Qwen + MILCO) and mini (Qwen ONNX + Qdrant BM25, "
+        "(BGE), advanced (Qwen + MILCO) and mini (Harrier ONNX + Qdrant BM25, "
         "no reranker), their Hugging Face sources and licenses, why ColBERT "
         "is produced but never stored, and what the embedding contract means "
         "for a collection.",

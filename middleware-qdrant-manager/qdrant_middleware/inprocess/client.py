@@ -5,8 +5,8 @@ the dense vector comes from a FastEmbed ONNX model running inside the
 middleware process, and the sparse side is handed to Qdrant as a BM25
 ``Document`` that Qdrant tokenizes itself.
 
-``fastembed`` is imported only inside :func:`_default_model_factory`, which
-runs in the mini profile alone: the standard image does not ship it, and the
+``fastembed`` and ``tokenizers`` are imported only inside the model factory, which
+runs in the mini profile alone: the standard image does not ship them, and the
 app factory imports this module in every profile.
 """
 
@@ -15,7 +15,7 @@ import contextlib
 import logging
 from collections import deque
 from pathlib import Path
-from typing import Callable, Iterable, Protocol, Sequence, TypeVar
+from typing import Any, Callable, Iterable, Protocol, Sequence, TypeVar
 
 import anyio.to_thread
 from fastapi import HTTPException
@@ -31,9 +31,14 @@ from qdrant_middleware.inprocess.profile import (
     BM25_OPTIONS,
     MINI_BATCH_SIZE,
     MINI_DENSE_DIMENSION,
+    MINI_DENSE_FILES,
     MINI_DENSE_MODEL,
+    MINI_DENSE_ONNX_FILE,
+    MINI_DENSE_ONNX_OUTPUT,
+    MINI_DENSE_REPOSITORY,
     MINI_DENSE_REVISION,
     MINI_MAX_TOKENS,
+    MINI_PAD_TOKEN,
     MINI_QUERY_PROMPT,
 )
 from qdrant_middleware.schemas.embedding_contract import EmbedderContractInfo
@@ -56,35 +61,99 @@ ModelFactory = Callable[[Path, int], DenseModel]
 _Result = TypeVar("_Result")
 
 
+def _load_mini_tokenizer(model_dir: Path) -> Any:
+    """Load the model's ``tokenizer.json``, truncating at ``MINI_MAX_TOKENS``.
+
+    The tokenizer's own post-processor adds ``<bos>`` and ``<eos>``; truncation
+    keeps both, so the last token the model pools is always ``<eos>``.
+
+    Args:
+        model_dir: Directory holding the downloaded model files.
+
+    Returns:
+        A ``tokenizers.Tokenizer`` that truncates and pads on the right.
+    """
+    from tokenizers import Tokenizer
+
+    tokenizer = Tokenizer.from_file(str(model_dir / "tokenizer.json"))
+    tokenizer.enable_truncation(max_length=MINI_MAX_TOKENS, direction="right")
+    tokenizer.enable_padding(
+        direction="right",
+        pad_id=tokenizer.token_to_id(MINI_PAD_TOKEN),
+        pad_token=MINI_PAD_TOKEN,
+    )
+    return tokenizer
+
+
 def _default_model_factory(path: Path, threads: int) -> DenseModel:
     """Load the pinned model with FastEmbed, offline and on CPU only.
+
+    FastEmbed does not ship this model, so it runs as a FastEmbed custom
+    model whose ONNX output, ``sentence_embedding``, is already pooled. The
+    subclass replaces only FastEmbed's tokenizer loader: that loader takes
+    its truncation limit from ``tokenizer_config.json``, whose
+    ``model_max_length`` is the transformers placeholder ``1e30``, and
+    refuses to load. ``CustomTextEmbedding`` and its ``_load_tokenizer`` hook
+    are not documented API; the ``fastembed`` pin in requirements protects
+    them.
 
     Args:
         path: Directory holding the downloaded model files.
         threads: ONNX Runtime intra-op thread count.
 
     Returns:
-        A ``TextEmbedding`` whose tokenizer truncates at ``MINI_MAX_TOKENS``.
+        An embedding model whose tokenizer truncates at ``MINI_MAX_TOKENS``.
 
     Raises:
         ImportError: FastEmbed is not installed in this image.
     """
-    from fastembed import TextEmbedding
+    from fastembed.common.model_description import (
+        DenseModelDescription,
+        ModelSource,
+        PoolingType,
+    )
+    from fastembed.text.custom_text_embedding import (
+        CustomTextEmbedding,
+        PostprocessingConfig,
+    )
 
-    model = TextEmbedding(
+    class MiniDenseEmbedding(CustomTextEmbedding):
+        """FastEmbed's custom-model runner, registered for the mini model only."""
+
+        SUPPORTED_MODELS = [
+            DenseModelDescription(
+                model=MINI_DENSE_MODEL,
+                sources=ModelSource(hf=MINI_DENSE_REPOSITORY),
+                model_file=MINI_DENSE_ONNX_FILE,
+                description="Dense model of the mini profile",
+                license="mit",
+                size_in_GB=1.1,
+                additional_files=[
+                    name for name in MINI_DENSE_FILES if name.endswith(".onnx_data")
+                ],
+                dim=MINI_DENSE_DIMENSION,
+            )
+        ]
+        POSTPROCESSING_MAPPING = {
+            MINI_DENSE_MODEL: PostprocessingConfig(
+                pooling=PoolingType.DISABLED,
+                normalization=True,
+                output_name=MINI_DENSE_ONNX_OUTPUT,
+            )
+        }
+
+        def _load_tokenizer(self, model_dir: Path) -> None:
+            """Use this module's tokenizer instead of FastEmbed's loader."""
+            self.tokenizer = _load_mini_tokenizer(model_dir)
+            self.special_token_to_id = {}
+
+    return MiniDenseEmbedding(
         MINI_DENSE_MODEL,
         specific_model_path=str(path),
         local_files_only=True,
         providers=["CPUExecutionProvider"],
         threads=threads,
     )
-    # FastEmbed has no length parameter. ``model.model.tokenizer`` is not
-    # documented API; the ``fastembed`` pin in requirements protects it.
-    tokenizer = model.model.tokenizer
-    tokenizer.enable_truncation(
-        max_length=MINI_MAX_TOKENS, direction=tokenizer.truncation["direction"]
-    )
-    return model
 
 
 class _InferenceGate:

@@ -311,7 +311,8 @@ services:
     command: ["python3", "-m", "qdrant_middleware.inprocess.bootstrap"]
     volumes:
       - middleware-mini-model:/app/mini_model
-    # The spike measured 1.76 GiB during the hf-xet download: never below 2g.
+    # The spike measured 1.76 GiB during the hf-xet download of the earlier,
+    # larger mini model (about 2.4 GB); harrier is smaller. Never below 2g.
     mem_limit: 3g
     cpus: 2.0
     pids_limit: 100

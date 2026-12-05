@@ -177,7 +177,7 @@ def test_notice_names_the_mini_profile_model_and_its_pin():
     assert repository is not None
     notice = " ".join(read("NOTICE").split())
     assert repository.group(1) in notice
-    assert "an ONNX export of Qwen/Qwen3-Embedding-0.6B under the Apache" in notice
+    assert "an ONNX export of microsoft/harrier-oss-v1-270m under the MIT" in notice
     assert "middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py" in notice
 
 

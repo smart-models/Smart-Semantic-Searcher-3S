@@ -33,8 +33,8 @@ there is no reranker — see [Under the mini profile](#under-the-mini-profile).
 **What it owns:**
 
 1. **Collections** — create, inspect, verify, update, reindex, or delete Qdrant
-   collections pre-configured for hybrid search (dense 1024-dim + sparse,
-   TurboQuant, HNSW).
+   collections pre-configured for hybrid search (dense 1024-dim, 640-dim
+   under `mini`, + sparse, TurboQuant, HNSW).
 2. **Ingest** — accept text chunks, embed them, upsert them into Qdrant.
 3. **Search** — embed a query, let Qdrant run server-side RRF/DBSF fusion,
    optionally rerank through Smart Embedder's cross-encoder, return ranked
@@ -618,7 +618,7 @@ collections — the schema check starts reporting those as divergent instead.
 |---|---:|---|
 | `DENSE_VECTOR_NAME` | `dense` | Name of the dense named vector. |
 | `SPARSE_VECTOR_NAME` | `sparse` | Name of the sparse named vector. |
-| `DENSE_DIM` | `1024` | Dense vector dimension; must match the embedding model's output. |
+| `DENSE_DIM` | `1024` | Dense vector dimension; must match the embedding model's output. Ignored under `mini`, whose collections always get the in-process model's 640. |
 | `HNSW_M` | `16` | Dense HNSW edges per node; `0` disables the global graph. |
 | `HNSW_EF_CONSTRUCT` | `200` | Dense HNSW build-time search breadth. |
 | `HNSW_FULL_SCAN_THRESHOLD` | `10000` | Dense query-planner threshold in KB; smaller estimated vector sets favour a full scan over HNSW traversal. |
@@ -750,12 +750,16 @@ Embedder client with an in-process embedder. The launchers select it — see
 above still holds; these rules change or add to it.
 
 - **Dense: one small model on the middleware's CPU.** FastEmbed
-  (`fastembed==0.9.1`) runs `Qwen/Qwen3-Embedding-0.6B` in fp32 on ONNX
+  (`fastembed==0.9.1`) runs `microsoft/harrier-oss-v1-270m` in fp32 on ONNX
   Runtime 1.27.0, CPU only, from the repository
-  `Qdrant/Qwen3-Embedding-0.6B-onnx` at the pinned revision
-  `af95f2c416ffe9379369ad64f9113e865db6112c`: 1024 dimensions, with the
-  same query prompt as `advanced`. Each text is truncated at 1024 tokens
-  (`advanced` reads 32768 on GPU, 2048 on CPU).
+  `onnx-community/harrier-oss-v1-270m-ONNX` at the pinned revision
+  `d59c919d0159aea2c19ed7d04288fcdd048d0f9c`: 640 dimensions, with the
+  model's own `web_search_query` prompt on queries. The ONNX graph applies
+  the model's last-token pooling and normalization itself; FastEmbed runs it
+  as a custom model with the middleware's own tokenizer loader, because the
+  model's `tokenizer_config.json` carries no usable length limit. Each text
+  is truncated at 1024 tokens (`advanced` reads 32768 on GPU, 2048 on CPU).
+  `DENSE_DIM` does not apply: collections get 640 dimensions.
 - **Sparse: BM25 computed by Qdrant.** The middleware sends the text as a
   `qdrant/bm25` document and Qdrant tokenizes it server-side, on the full
   text, with fixed options:
@@ -778,8 +782,10 @@ above still holds; these rules change or add to it.
   revision changes in a row, the oldest is gone even if the newest never
   loaded.
 - **Model loading can delay the first probe.** ONNX Runtime can hold the
-  interpreter lock during session creation. The port took about 15–20 seconds
-  to open from a local SSD volume and 116 seconds over a Windows bind mount.
+  interpreter lock during session creation. With the earlier, larger 0.6B
+  model the port took about 15–20 seconds to open from a local SSD volume and
+  116 seconds over a Windows bind mount; with `harrier-oss-v1-270m` the
+  middleware was healthy about 16 seconds after start on a local SSD volume.
   `compose.mini.yml` gives the middleware healthcheck a 180-second start period.
   Once the port opens, `/readyz` can still return 503 until the probe sees the
   model ready and a reachable Qdrant with the required BM25 support. Its body adds
@@ -811,7 +817,10 @@ above still holds; these rules change or add to it.
 - **A separate embedding contract.** Collections are stamped with
   `profile: "mini"`, so a `basic` or `advanced` collection reports as
   incompatible (409 `embedding_contract_mismatch`), and the other way round.
-  The existing reindex migrates it.
+  The contract also names the dense model, its revision and its dimension, so
+  a mini model change makes earlier mini collections incompatible too: those
+  built with the earlier `Qdrant/Qwen3-Embedding-0.6B-onnx` (1024 dimensions)
+  report 409 until reindexed. The existing reindex migrates either case.
 - **Its own container limits.** The mini middleware gets 4 GiB and a quota
   of four CPUs by default. To benchmark eight threads, set both
   `INPROCESS_EMBED_THREADS=8` and `MINI_CPU_LIMIT=8` on a Docker host with

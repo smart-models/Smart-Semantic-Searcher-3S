@@ -28,7 +28,7 @@ not serving images and do not substitute for rebuilding an affected target.
 | [shared.txt](shared.txt) | Direct pins shared by service requirement inputs. |
 | [middleware.txt](middleware.txt) | Middleware API/client dependencies, including shared inputs. |
 | [mcp.txt](mcp.txt) | MCP transport/server dependencies, including shared inputs. |
-| [middleware-mini.txt](middleware-mini.txt) | Extra direct pins for the `middleware-mini` image (FastEmbed, ONNX Runtime, `huggingface-hub`); installed on top of `middleware.txt`. The standard middleware and CI never install them. |
+| [middleware-mini.txt](middleware-mini.txt) | Extra direct pins for the `middleware-mini` image (FastEmbed, ONNX Runtime, `huggingface-hub`, `tokenizers`); installed on top of `middleware.txt`. The standard middleware and CI never install them. |
 | [embedder-base.txt](embedder-base.txt) | Common embedding/reranking HTTP, model and numeric dependencies. |
 | [embedder-cpu.txt](embedder-cpu.txt) | Base include plus CPU Torch and ONNX packages, with Python-version markers. |
 | [embedder-gpu.txt](embedder-gpu.txt) | Base include plus the CUDA Torch wheel source and pin. |

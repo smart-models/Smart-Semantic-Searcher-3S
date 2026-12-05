@@ -10,6 +10,8 @@ from typing import Literal
 from pydantic import AnyHttpUrl, Field, PrivateAttr, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from qdrant_middleware.inprocess.profile import MINI_DENSE_DIMENSION
+
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 QDRANT_ROOT = PACKAGE_ROOT
 WORKSPACE_ROOT = QDRANT_ROOT.parent
@@ -470,6 +472,17 @@ class Settings(BaseSettings):
     def effective_sparse_idf(self) -> bool:
         """Return the sparse IDF default; the in-process BM25 requires IDF."""
         return self.sparse_idf or self.embedding_backend == "inprocess"
+
+    @property
+    def effective_dense_dim(self) -> int:
+        """Return the dense size of new collections; in-process it is the model's.
+
+        ``DENSE_DIM`` describes the Smart Embedder models. The in-process model
+        has its own fixed output size, which no setting may contradict.
+        """
+        if self.embedding_backend == "inprocess":
+            return MINI_DENSE_DIMENSION
+        return self.dense_dim
 
 
 @lru_cache

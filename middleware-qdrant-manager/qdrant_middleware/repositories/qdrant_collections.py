@@ -1185,7 +1185,7 @@ async def create_collection(
             collection_name=collection_name,
             vectors_config={
                 resolved_settings.dense_vector_name: VectorParams(
-                    size=resolved_settings.dense_dim,
+                    size=resolved_settings.effective_dense_dim,
                     distance=Distance.COSINE,
                     on_disk=schema.dense_on_disk,
                     datatype=Datatype.FLOAT16

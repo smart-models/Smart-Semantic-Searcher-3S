@@ -145,8 +145,9 @@ normalised. A mismatch makes **zero HTTP calls**; nothing happened.
 `quantization`, `sparse_idf`, `sparse_on_disk`), `on_disk_payload`, and nothing
 else about the shape. Vector dimension, distance metric and vector names have
 **no parameter at all** — they follow the running embedding profile (dense
-dimension 1024 under every profile). Under `mini`, `sparse_idf` must be true:
-Qdrant's BM25 needs it, and false is refused with 422 `sparse_idf_required`.
+dimension 1024 under `basic` and `advanced`, 640 under `mini`). Under `mini`,
+`sparse_idf` must be true: Qdrant's BM25 needs it, and false is refused with
+422 `sparse_idf_required`.
 A request for a different dimension is answered by saying so, not by calling
 the tool and surfacing a validation error.
 

@@ -38,9 +38,9 @@ def test_mini_contract_identifies_the_mini_vector_space():
     contract = build_mini_contract()
     assert contract.schema_version == 1
     assert contract.profile == "mini"
-    assert contract.dense.model == "Qdrant/Qwen3-Embedding-0.6B-onnx"
+    assert contract.dense.model == "onnx-community/harrier-oss-v1-270m-ONNX"
     assert contract.dense.revision == MINI_DENSE_REVISION
-    assert contract.dense.dimension == 1024
+    assert contract.dense.dimension == 640
     assert contract.dense.normalization == "qdrant_cosine"
     assert contract.sparse.model == "qdrant/bm25"
     assert contract.sparse.revision is None
@@ -62,10 +62,11 @@ def test_mini_fingerprint_changes_when_bm25_options_change(
     assert build_mini_contract().fingerprint != before
 
 
-def test_mini_query_prompt_is_the_advanced_prompt():
+def test_mini_query_prompt_is_the_models_web_search_prompt():
+    # Verbatim from config_sentence_transformers.json, trailing space included.
     assert MINI_QUERY_PROMPT == (
         "Instruct: Given a web search query, retrieve relevant passages "
-        "that answer the query\nQuery:"
+        "that answer the query\nQuery: "
     )
 
 

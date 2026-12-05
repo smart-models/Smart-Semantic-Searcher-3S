@@ -21,7 +21,10 @@ from qdrant_middleware.clients.embedder import EmbeddingResult
 from qdrant_middleware.core.config import Settings
 from qdrant_middleware.inprocess.bootstrap import marker_path
 from qdrant_middleware.inprocess.client import InProcessEmbedder
-from qdrant_middleware.inprocess.contract import build_mini_contract
+from qdrant_middleware.inprocess.contract import (
+    build_mini_contract,
+    canonical_fingerprint,
+)
 from qdrant_middleware.inprocess.profile import (
     BM25_MODEL,
     BM25_OPTIONS,
@@ -64,7 +67,7 @@ CREATE_BODY = {
 
 
 class FakeModel:
-    """Dense model double returning constant 1024-float vectors."""
+    """Dense model double returning constant vectors of the mini dimension."""
 
     def embed(self, texts, batch_size):
         return [[0.5] * MINI_DENSE_DIMENSION for _ in texts]
@@ -343,6 +346,44 @@ async def test_basic_collection_is_incompatible_in_mini(tmp_path):
         detail = response.json()["detail"]
         assert detail["code"] == "embedding_contract_mismatch"
         assert detail["status"] == "incompatible"
+    assert qdrant.upserted == []
+    assert qdrant.queries == []
+    await embedder.close()
+
+
+def _earlier_mini_contract() -> EmbeddingContract:
+    """Contract stamped by the earlier mini model (Qwen3-Embedding-0.6B, 1024)."""
+    compatibility = build_mini_contract().model_dump(
+        mode="json", exclude={"fingerprint"}
+    )
+    compatibility["dense"] = {
+        "model": "Qdrant/Qwen3-Embedding-0.6B-onnx",
+        "revision": "af95f2c416ffe9379369ad64f9113e865db6112c",
+        "dimension": 1024,
+        "normalization": "qdrant_cosine",
+    }
+    return EmbeddingContract.model_validate(
+        {**compatibility, "fingerprint": canonical_fingerprint(compatibility)}
+    )
+
+
+async def test_earlier_mini_model_collection_is_incompatible(tmp_path):
+    settings, embedder = await _mini_embedder(tmp_path)
+    qdrant = FakeQdrant(_earlier_mini_contract())
+    async with _client(settings, qdrant, embedder) as client:
+        ingest = await client.post(
+            "/points/ingest-chunks",
+            json={
+                "chunks": [{"id": 1, "text": "alpha"}],
+                "source_id": "doc_a",
+                "collection_name": "docs",
+            },
+        )
+        search = await client.post("/query/search", json={"query": "alpha"})
+
+    for response in (ingest, search):
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"]["code"] == "embedding_contract_mismatch"
     assert qdrant.upserted == []
     assert qdrant.queries == []
     await embedder.close()
