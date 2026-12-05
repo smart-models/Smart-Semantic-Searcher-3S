@@ -3,7 +3,7 @@ import {
   request,
   test as base,
 } from "@playwright/test";
-import { BASE_URL, guardMutation } from "./harness.mjs";
+import { BASE_URL, guardMutation, setupCall } from "./harness.mjs";
 import { startTelemetry } from "./telemetry.mjs";
 
 const rawPaceMs = process.env.QHM_E2E_PACE_MS ?? "250";
@@ -14,6 +14,11 @@ if (!Number.isFinite(paceMs) || paceMs < 0) {
 }
 
 export const test = base.extend({
+  liveProfile: [async ({}, use) => {
+    const { data } = await setupCall("GET", "/health");
+    expect(["basic", "advanced", "mini"]).toContain(data.embedder_profile);
+    await use(data.embedder_profile);
+  }, { scope: "worker" }],
   campaignTelemetry: [async ({ page }, use, testInfo) => {
     const telemetry = startTelemetry(page);
     try { await use(); }

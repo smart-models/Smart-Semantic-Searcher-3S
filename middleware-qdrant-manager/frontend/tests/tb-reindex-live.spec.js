@@ -4,6 +4,8 @@
 // and finishes by settling it (cancel + wait) so no lock survives the file.
 // Jobs that finish before a pause window can be observed are reported as a
 // missed precondition, never as a pass. TB-REI-006/007 are Backend-owned.
+import { randomUUID } from "node:crypto";
+import { unlink, writeFile } from "node:fs/promises";
 import { expect, test } from "./fixtures.js";
 import { fixtureName, settleOwnedReindex } from "./harness.mjs";
 import { boot, openTab, openPointsSubtab, selectActive } from "./helpers.js";
@@ -231,12 +233,21 @@ test("TB-REI-004 — with_vectors summaries report names and shapes only, before
 });
 
 const encoded = encodeURIComponent;
-function guardedRoutes(name) {
+const ingestGuardTest = test.extend({
+  ingestFile: async ({}, use) => {
+    const name = `e2e_reindex_guard_${randomUUID()}.json`;
+    const path = new URL(`../../data/${name}`, import.meta.url);
+    await writeFile(path, JSON.stringify({ chunks: [{ id: 1, text: "guard" }] }), { flag: "wx" });
+    try { await use(name); } finally { await unlink(path); }
+  },
+});
+
+function guardedRoutes(name, ingestFile) {
   const c = { collection_name: name };
   const filters = { must: [{ key: "probe", match: { value: true } }] };
   return [
     // A real sandboxed file: the lock, not path validation, must be what refuses it.
-    ["POST", "/points/ingest", { ...c, source_id: "guard", file_path: "mcptest_n_file.json" }],
+    ["POST", "/points/ingest", { ...c, source_id: "guard", file_path: ingestFile }],
     ["POST", "/points/ingest-chunks", { ...c, source_id: "guard", chunks: [{ id: 1, text: "guard" }] }],
     ["POST", "/points", { ...c, point_id: "9999", text: "guard" }],
     ["POST", "/points/batch", { ...c, points: [{ point_id: "9999", text: "guard" }] }],
@@ -259,14 +270,14 @@ function guardedRoutes(name) {
   ];
 }
 
-test("TB-REI-005 — during RUNNING and PAUSED all 19 guarded routes return 409 with no hidden write; reads, report and export work; the unrelated collection is not serialized; a second start is refused", async ({ page }, info) => {
+ingestGuardTest("TB-REI-005 — during RUNNING and PAUSED all 19 guarded routes return 409 with no hidden write; reads, report and export work; the unrelated collection is not serialized; a second start is refused", async ({ page, ingestFile }, info) => {
   test.setTimeout(900_000);
   const errors = await openCollections(page);
   const baseline = await snapshot(COLL);
   const altBaseline = await snapshot(ALT);
   const results = { running: [], paused: [] };
   const exercise = async (phase) => {
-    for (const [method, path, body] of guardedRoutes(COLL)) {
+    for (const [method, path, body] of guardedRoutes(COLL, ingestFile)) {
       const result = await api(method, path, body, { expected: 409 });
       results[phase].push({ method, path: path.split("?")[0], status: result.status });
     }

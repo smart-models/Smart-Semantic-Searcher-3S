@@ -215,6 +215,7 @@ def test_standard_frontend_config_has_no_rerank_available_key():
     body, payload = _frontend_config(make_settings())
 
     assert "rerankAvailable" not in body
+    assert "sparseIdfRequired" not in body
     assert payload["queryDefaultRerank"] is True
 
 
@@ -226,3 +227,4 @@ def test_frontend_config_reports_rerank_availability():
     assert '"rerankAvailable": false' in body
     assert '"queryDefaultRerank": false' in body
     assert payload["rerankAvailable"] is False
+    assert payload["sparseIdfRequired"] is True

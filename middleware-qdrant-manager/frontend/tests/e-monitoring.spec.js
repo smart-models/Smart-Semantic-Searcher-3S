@@ -29,7 +29,8 @@ test("M-B — embedder models show the active profile and the model identities",
   await expect(models).toContainText(health.embedder_profile);
   await expect(models).toContainText(health.embedder_models.dense);
   await expect(models).toContainText(health.embedder_models.sparse);
-  await expect(models).toContainText(health.embedder_models.reranker);
+  await expect(models.locator(".metric", { hasText: "reranker model" }))
+    .toContainText(health.embedder_models.reranker ?? "—");
 });
 
 test("M-B2 — badge/API coherence: the UI badges match the live endpoints", async ({ page, request }) => {

@@ -77,6 +77,7 @@ import {
 // ── DOM helpers ───────────────────────────────────────────────────────────────
 
 const $ = (id) => document.getElementById(id);
+const sparseIdfRequired = window.QHM_CONFIG?.sparseIdfRequired === true;
 const queryConfig = normalizeQueryConfig(window.QHM_CONFIG || {});
 const queryCoordinator = createQueryRequestCoordinator();
 const healthCoordinator = createRequestCoordinator();
@@ -2557,7 +2558,7 @@ function seedSchemaToggles(report) {
   });
   $("cu-dense").value = String(current.denseOnDisk);
   $("cu-quant").value = String(current.quantization);
-  $("cu-idf").value = String(current.sparseIdf);
+  $("cu-idf").value = String(sparseIdfRequired || current.sparseIdf);
   $("cu-sparse-disk").value = String(current.sparseOnDisk);
   $("cu-payload-disk").value = String(current.payloadOnDisk);
 }
@@ -2810,6 +2811,12 @@ function initCollections() {
   fillReference("collections-reference", COLLECTIONS_HELP);
   for (const id of ["cc-dense", "cc-quant", "cc-idf", "cc-sparse-disk", "cc-payload-disk"]) {
     $(id).value = "true"; // backend defaults; the API stays the source of truth
+  }
+
+  if (sparseIdfRequired) {
+    $("cc-idf").disabled = true;
+    $("cu-idf").disabled = true;
+    setDisabledReason(["cc-idf", "cu-idf"], "Required for BM25 in the mini profile.");
   }
 
   for (const id of ["cc-name", "cc-recreate", "cd-name", "pi-field", "pi-del-field"]) {

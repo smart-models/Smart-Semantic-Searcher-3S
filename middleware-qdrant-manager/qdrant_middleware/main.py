@@ -183,6 +183,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # Emitted only for the mini profile so the standard config.js
                 # stays byte-identical to what it was before the backend setting.
                 config["rerankAvailable"] = resolved_settings.rerank_available
+                config["sparseIdfRequired"] = True
             body = f"window.QHM_CONFIG={json.dumps(config)};"
             return Response(
                 content=body,

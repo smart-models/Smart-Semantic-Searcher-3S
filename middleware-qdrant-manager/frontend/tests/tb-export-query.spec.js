@@ -202,7 +202,8 @@ test("TB-QRY-001 — the vector-presence filter offers exactly the report's acti
 });
 
 for (const fusion of ["rrf", "dbsf"]) for (const rerank of [true, false]) for (const projection of ["all", "selected"]) {
-  test(`TB-QRY-003/${fusion}-${rerank ? "rerank" : "norerank"}-${projection} — hybrid request carries the controls; hits honour the filter and projection`, async ({ page }, info) => {
+  test(`TB-QRY-003/${fusion}-${rerank ? "rerank" : "norerank"}-${projection} — hybrid request carries the controls; hits honour the filter and projection`, async ({ page, liveProfile }, info) => {
+    test.skip(rerank && liveProfile === "mini", "Requires a reranker");
     const errors = await openQuery(page);
     await page.locator("#ql-query").fill("cooking");
     await page.locator("#ql-limit").fill("5");

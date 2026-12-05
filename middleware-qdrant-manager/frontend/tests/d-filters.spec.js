@@ -383,11 +383,11 @@ test.describe("QF — payload filters", () => {
       .toEqual(ids((i) => i <= 4));
   });
 
-  test("Q02 — filters survive hybrid RRF / weighted RRF / DBSF / rerank toggles", async ({ page }) => {
+  test("Q02 — filters survive hybrid RRF / weighted RRF / DBSF / rerank toggles", async ({ page, liveProfile }) => {
     for (const cfg of [
-      { fusion: "rrf", rerank: true },
+      ...(liveProfile === "mini" ? [] : [{ fusion: "rrf", rerank: true }]),
       { fusion: "rrf", rerank: false },
-      { fusion: "dbsf", rerank: true },
+      { fusion: "dbsf", rerank: liveProfile !== "mini" },
     ]) {
       await openQuery(page);
       await page.locator("#ql-query").fill("hybrid vector search");

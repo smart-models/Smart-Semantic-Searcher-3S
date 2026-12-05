@@ -629,7 +629,7 @@ satisfy a new start. No assertions are conditional on a successful initial GET.
 | TB-REI-006 | Backend: fail embedding or vector upload after a committed batch; restart manager with durable job metadata; resume then cancel or complete | FAILED/INTERRUPTED checkpoint retained and recoverable; no lost payloads, no premature active-generation cutover. Resume uses committed offset; active/failed job retains mutation guard until terminal cancel/complete |
 | TB-REI-007 | Backend: hold finalization; inspect query/generation mapping before and after releasing cutover; inject failure immediately before metadata commit | Readers use a coherent active generation; no target made active before its data is durable. Retry/finalize follows persisted state; payloads unchanged and no orphan target advertised as active |
 
-TB-REI-005 covers all 19 guarded routes, independently recorded: POST ingest,
+TB-REI-005 stages a valid ingest file for the duration of the case and removes it on teardown. It covers the guarded routes, independently recorded: POST ingest,
 POST ingest-chunks, POST upsert, POST batch, DELETE one point, DELETE bulk,
 POST delete-by-filter, PATCH/PUT single payload, POST single delete-keys/clear,
 PATCH filtered payload, POST filtered delete-keys/clear; POST collection
@@ -660,6 +660,8 @@ write. The checklist below describes the intended broader postconditions.
 | R6 | Drift findings: create with all-true toggles on an all-false collection, no recreate (=C6) | 409 → info alert pointing to 04 Schema Toggles | report 01 stays consistent with the real state |
 
 ### 6.2 C — 03 Create / Recreate
+
+For mini, BM25 requires IDF. In the C, T and R cases below, both forms keep IDF on and explain why. All-false and mixed fixtures apply their specified values to the four other toggles. T5 checks the locked control and the live IDF badge.
 
 Toggles: `dense_on_disk`, `sparse_on_disk`, `payload_on_disk`, `quantization`, `sparse_idf`.
 
@@ -1028,6 +1030,8 @@ the oracle says zero embedding/write calls.
 | TB-ING-005 | Backend, shared per-app coordinator: concurrent same-source replacements with disjoint ordinals; hold first mutation at a barrier, start second, release sequentially | Second cannot enter mutation body until first exits; final state is one complete latest replacement, never empty/mixed. Repeat mutation versus reindex start. Required coordinator omission fails loudly rather than constructing an independent lock |
 | TB-ING-006 | Backend failure injection: final embedding batch fails; later Qdrant upload fails; prune fails after successful upload | Embedding failure produces zero writes. Upload failure reports partial progress accurately and never prunes old source; prune failure does not report a wholly successful replacement. Preserve original source/control points as the operation's phase contract requires |
 
+For the live TB-ID-002 batch case, click Submit and verify the visible error, zero batch requests and unchanged stored points. The button state alone does not establish rejection.
+
 For TB-ID-002/004, unsafe JSON **number** inputs also need a dedicated UI-mock
 acceptance target: detect precision loss and reject with a readable request to
 use string point IDs, or preserve the lexical value with lossless parsing.
@@ -1043,6 +1047,8 @@ Guard: incompatible collection or services down ⇒ `#panel-query` **inert** and
 `ql-query-mode` hidden.
 
 ### 8.1 Q — Hybrid search controls and selected combinations
+
+On mini, run the hybrid cases with reranking off and verify the disabled controls. Q7, Q8 and the four rerank-on TB-QRY-003 variants require a reranker and apply to basic and advanced. Monitoring shows a dash for the absent reranker.
 
 | ID | Combination | Expected |
 |---|---|---|

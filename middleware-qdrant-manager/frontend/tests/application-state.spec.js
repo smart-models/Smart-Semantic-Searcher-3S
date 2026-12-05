@@ -261,6 +261,24 @@ test("an old finally does not unlock a newer request", async ({ page }) => {
   } finally { old.resolve({}); newer.resolve({}); }
 });
 
+for (const required of [true, false]) {
+  test(`collection forms ${required ? "require" : "allow changing"} sparse IDF`, async ({ page }) => {
+    await openConsole(page, { tab: "collections", config: required ? { sparseIdfRequired: true } : {} });
+    await expect(page.locator("#cc-report")).toContainText(A);
+    for (const id of ["cc-idf", "cu-idf"]) {
+      const field = page.locator("#" + id);
+      await expect(field).toBeEnabled({ enabled: !required });
+      if (required) {
+        await expect(field).toHaveValue("true");
+        await expect(field).toHaveAccessibleDescription(/Required for BM25/);
+      } else {
+        await field.selectOption("false");
+        await expect(field).toHaveValue("false");
+      }
+    }
+  });
+}
+
 test("mini profile disables the rerank controls", async ({ page }) => {
   const mock = await openConsole(page, { config: { rerankAvailable: false, queryDefaultRerank: false } });
   mock.health = {

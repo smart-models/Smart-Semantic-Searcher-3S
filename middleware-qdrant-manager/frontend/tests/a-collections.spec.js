@@ -12,6 +12,9 @@ const KEEP = fixtureName("e2e_a_keep");
 const VICTIM = fixtureName("e2e_a_victim");
 const EMPTY = fixtureName("e2e_a_empty");
 
+let idfRequired;
+test.beforeAll(async ({ liveProfile }) => { idfRequired = liveProfile === "mini"; });
+
 const bootA = (page, active) => boot(page, { active });
 
 async function openCollections(page) {
@@ -72,14 +75,19 @@ const CU_IDS = {
 
 async function setCreateToggles(page, toggles) {
   for (const [k, v] of Object.entries(toggles)) {
-    await page.locator(CC_IDS[k]).selectOption(String(v));
+    if (k === "sparse_idf" && idfRequired) {
+      await expect(page.locator(CC_IDS[k])).toBeDisabled();
+      await expect(page.locator(CC_IDS[k])).toHaveValue("true");
+    } else {
+      await page.locator(CC_IDS[k]).selectOption(String(v));
+    }
   }
 }
 
 async function expectBadges(page, toggles) {
   const m = await reportMetrics(page);
   for (const [k, v] of Object.entries(toggles)) {
-    expect(m[REPORT_LABEL[k]], `report badge '${REPORT_LABEL[k]}'`).toBe(String(v));
+    expect(m[REPORT_LABEL[k]], `report badge '${REPORT_LABEL[k]}'`).toBe(String((k === "sparse_idf" && idfRequired) || v));
   }
 }
 
@@ -276,7 +284,7 @@ test("C10 — empty collection name → Submit disabled", async ({ page }) => {
   await expect(page.locator("#cc-submit")).toBeDisabled();
 });
 
-test("C11 — collection created under the active profile carries that profile's contract", async ({ page }) => {
+test("C11 — collection created under the active profile carries that profile's contract", async ({ page, liveProfile }) => {
   // The BASIC↔ADVANCED switch itself is out of scope for this agent (no .env /
   // container changes allowed): only the observable half is asserted here.
   await bootA(page, fixtureName("e2e_a_new1"));
@@ -284,7 +292,7 @@ test("C11 — collection created under the active profile carries that profile's
   await expectReportFor(page, fixtureName("e2e_a_new1"));
   const m = await reportMetrics(page);
   expect(m["embedding contract"]).toBe("COMPATIBLE");
-  expect(["basic", "advanced"]).toContain(m["active profile"]);
+  expect(m["active profile"]).toBe(liveProfile);
   expect(m["stored profile"]).toBe(m["active profile"]);
   await expect(page.locator("#service-gate")).toBeEmpty();
 });
@@ -321,6 +329,13 @@ for (const [idx, key] of Object.entries({
     await bootA(page, fixtureName("e2e_a_new1"));
     await openCollections(page);
     await expectReportFor(page, fixtureName("e2e_a_new1"));
+    if (key === "sparse_idf" && idfRequired) {
+      await expect(page.locator(CU_IDS[key])).toBeDisabled();
+      await expect(page.locator(CU_IDS[key])).toHaveValue("true");
+      await expect(page.locator("#cu-idf-reason")).toContainText("BM25");
+      expect((await reportMetrics(page))[REPORT_LABEL[key]]).toBe("true");
+      return;
+    }
     const current = await page.locator(CU_IDS[key]).inputValue();
     const next = current === "true" ? "false" : "true";
     await page.locator(CU_IDS[key]).selectOption(next);
@@ -407,12 +422,13 @@ test("T11 — [API] PATCH schema-toggles with empty body → 400", async ({ page
 });
 
 test("T12 — restore all toggles to true in a single update, data intact", async ({ page }) => {
-  // After T1–T5 all toggles are false. Restore all → true in one submit.
+  // Restore the toggles changed by T1–T5 in one submit.
   await bootA(page, fixtureName("e2e_a_new1"));
   await openCollections(page);
   await expectReportFor(page, fixtureName("e2e_a_new1"));
   for (const id of Object.values(CU_IDS)) {
-    await page.locator(id).selectOption("true");
+    const field = page.locator(id);
+    if (await field.inputValue() !== "true") await field.selectOption("true");
   }
   const [resp] = await Promise.all([
     page.waitForResponse((r) => new URL(r.url()).pathname
@@ -938,7 +954,7 @@ test("R3 — switching the active collection from the connection bar refreshes t
   const after = await reportMetrics(page);
   // No residue: the new report shows the new collection's badges, not the old ones.
   for (const label of Object.values(REPORT_LABEL)) {
-    expect(after[label], `report badge '${label}' after switch`).toBe("false");
+    expect(after[label], `report badge '${label}' after switch`).toBe(String(label === REPORT_LABEL.sparse_idf && idfRequired));
     expect(before[label], `report badge '${label}' before switch`).toBe("true");
   }
 });

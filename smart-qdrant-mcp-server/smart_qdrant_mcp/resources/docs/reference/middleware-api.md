@@ -803,7 +803,8 @@ above still holds; these rules change or add to it.
   controls ("Not available in the mini profile").
 - **The IDF modifier is always on.** BM25 needs it: `SPARSE_IDF=false` has no
   effect, and an explicit `sparse_idf: false` on create or on the schema
-  toggles is refused with 422 `sparse_idf_required`.
+  toggles is refused with 422 `sparse_idf_required`. The console keeps IDF enabled
+  in both collection forms and explains the BM25 requirement.
 - **`/points/batch` has no request deadline.** Like the two ingest paths, it
   is exempt from `MIDDLEWARE_REQUEST_TIMEOUT`, because CPU embedding of a
   batch can outlast it.

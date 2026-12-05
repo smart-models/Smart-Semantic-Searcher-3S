@@ -234,8 +234,11 @@ test("TB-ID-002/unsafe-json-number — a numeric point id beyond the safe range 
   let requests = 0;
   page.on("request", (r) => { if (/\/points\/batch$/.test(new URL(r.url()).pathname)) requests++; });
   await page.locator("#bt-json").fill('[{"point_id":9007199254740993,"text":"unsafe numeric ID"}]');
-  await expect(page.locator("#bt-submit")).toBeDisabled();
+  const before = await snapshot(WRITE);
+  await page.locator("#bt-submit").click();
+  await expect(page.locator("#bt-result")).toContainText("quoted ID string");
   expect(requests).toBe(0);
+  await unchanged(before);
   await info.attach("validation", { body: await page.locator("#pt-batch").innerText() });
   expect(errors).toEqual([]);
 });
