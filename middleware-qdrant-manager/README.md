@@ -187,7 +187,7 @@ values here are route paths, so neither endpoint leaks per-caller data.
 | GET | `/collections` | List all collections |
 | GET | `/collections/{name}` | Get schema report for a collection |
 | POST | `/collections` | Create a collection (or repair missing indexes) |
-| POST | `/collections/verify` | Verify schema without modifying anything |
+| POST | `/collections/verify` | Verify schema without modifying anything; an omitted toggle is checked against its configured value, as `validate=true` does |
 | PATCH/PUT | `/collections/{name}/schema-toggles` | Update mutable schema toggles online (`dense_on_disk`, `quantization`, `sparse_idf`, `sparse_on_disk`, `on_disk_payload`) |
 | POST | `/collections/{name}/reindex/preflight` | Validate whether vectors can be regenerated without changing the collection |
 | POST | `/collections/{name}/reindex` | Start confirmed background vector regeneration |

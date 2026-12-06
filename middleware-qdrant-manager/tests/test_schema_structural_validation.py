@@ -285,20 +285,14 @@ class StructuralClient:
         )
 
 
-def _app(client):
-    app = create_app(_base_settings())
+def _app(client, settings=None):
+    app = create_app(settings or _base_settings())
     app.dependency_overrides[get_qdrant_client] = lambda: client
     return app
 
 
-def test_verify_without_params_does_not_flag_toggle_mismatches():
-    response = TestClient(_app(StructuralClient())).post(
-        "/collections/verify",
-        json={"collection_name": "demo"},
-    )
-    assert response.status_code == 200
-    data = response.json()
-    toggle_findings = [
+def _toggle_findings(data):
+    return [
         f
         for f in data.get("findings", [])
         if (
@@ -307,7 +301,60 @@ def test_verify_without_params_does_not_flag_toggle_mismatches():
         )
         or f["field"] == "modifier"
     ]
-    assert toggle_findings == []
+
+
+def _verify(settings, **toggles):
+    response = TestClient(_app(StructuralClient(), settings)).post(
+        "/collections/verify",
+        json={"collection_name": "demo", **toggles},
+    )
+    assert response.status_code == 200
+    return response.json()
+
+
+def _settings(**overrides):
+    return Settings(
+        QDRANT_API_HOST="127.0.0.1",
+        MIDDLEWARE_API_TOKENS="",
+        MIDDLEWARE_ALLOW_UNAUTHENTICATED_LOCAL=True,
+        **overrides,
+    )
+
+
+def test_verify_without_params_passes_a_collection_built_as_configured():
+    settings = _settings(
+        DENSE_ON_DISK="false", QUANTIZATION_ENABLED="false", SPARSE_IDF="false"
+    )
+
+    assert _toggle_findings(_verify(settings)) == []
+
+
+def test_verify_without_params_checks_the_configured_toggles():
+    """Omitted toggles take the configured value, as validate=true does."""
+    data = _verify(_base_settings())
+
+    assert {(f["category"], f["field"]) for f in _toggle_findings(data)} == {
+        ("dense", "on_disk"),
+        ("quantization", "turbo"),
+        ("sparse", "modifier"),
+    }
+
+
+def test_verify_without_params_flags_a_mini_collection_without_idf():
+    settings = _settings(EMBEDDING_BACKEND="inprocess", SPARSE_IDF="false")
+
+    messages = [f["message"] for f in _toggle_findings(_verify(settings))]
+
+    assert "sparse modifier mismatch: expected idf, got None" in messages
+
+
+def test_verify_explicit_toggle_overrides_the_configured_value():
+    data = _verify(_base_settings(), sparse_idf=False, dense_on_disk=False)
+
+    fields = {(f["category"], f["field"]) for f in _toggle_findings(data)}
+    assert ("sparse", "modifier") not in fields
+    assert ("dense", "on_disk") not in fields
+    assert ("quantization", "turbo") in fields
 
 
 def test_verify_with_quantization_true_flags_missing_quantization():

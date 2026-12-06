@@ -6,6 +6,7 @@ non-repairable schema drift yields a 409. ``/collections/verify`` reports drift
 but never repairs.
 """
 
+import dataclasses
 import json
 import logging
 from datetime import datetime, timezone
@@ -202,6 +203,28 @@ def _schema_from_options(
     )
 
 
+def _verify_schema(options: VerifyOptions, settings: Settings) -> CollectionSchema:
+    """Build verify expectations: an omitted toggle takes the configured value.
+
+    Verification answers "does this collection match what this middleware would
+    build?", the same expectation ``GET /collections/{name}?validate=true``
+    applies. Skipping an omitted toggle instead would pass a mini collection
+    whose sparse vector lacks the IDF modifier BM25 needs.
+    """
+    configured = CollectionSchema.from_settings(settings)
+    requested = _schema_from_options(options)
+    return CollectionSchema(
+        **{
+            field.name: (
+                getattr(configured, field.name)
+                if getattr(requested, field.name) is None
+                else getattr(requested, field.name)
+            )
+            for field in dataclasses.fields(CollectionSchema)
+        }
+    )
+
+
 def _cached_active_contract(request: Request) -> EmbeddingContract | None:
     """Read the latest validated contract cached by the health probe."""
     probe = getattr(request.app.state, "health_probe", None)
@@ -389,7 +412,7 @@ async def verify_collection_endpoint(
     """Report whether a collection matches the expected schema (never repairs)."""
     collection_name = _resolve_collection(request.collection_name, settings)
     http_request.state.log_collection = collection_name
-    schema = _schema_from_options(request)
+    schema = _verify_schema(request, settings)
     try:
         report = await collection_report(
             client,
