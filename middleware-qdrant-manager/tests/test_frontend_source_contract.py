@@ -72,3 +72,15 @@ def test_frontend_presents_the_approved_product_name():
         assert "Smart Semantic Searcher" in source
         assert "Qdrant Hybrid Manager" not in source
         assert "(3S)" not in source
+
+
+def test_every_reference_to_an_asset_carries_the_same_version():
+    """Two ``?v=`` values for one module load it twice, with separate state."""
+    references = re.compile(r'"/assets/([\w.-]+)\?v=(\d+)"')
+    versions: dict[str, set[str]] = {}
+    for path in (FRONTEND_ROOT / "index.html", *FRONTEND_ROOT.glob("assets/*.js")):
+        for asset, version in references.findall(path.read_text(encoding="utf-8")):
+            versions.setdefault(asset, set()).add(version)
+
+    assert {"app.js", "api.js", "models.js", "style.css"} <= set(versions)
+    assert {asset: found for asset, found in versions.items() if len(found) > 1} == {}

@@ -3,7 +3,7 @@
 // goes through assets/api.js; all pure logic lives in assets/models.js.
 
 // Version queries keep module caches in sync with index.html's ?v= bump.
-import { api } from "/assets/api.js?v=63";
+import { api } from "/assets/api.js?v=64";
 import {
   COLLECTIONS_HELP,
   COMMON_PAYLOAD_METADATA,
@@ -72,7 +72,7 @@ import {
   summarizeIngestIndexResult,
   applyIngestFieldMapping,
   validateQueryState,
-} from "/assets/models.js?v=73";
+} from "/assets/models.js?v=74";
 
 // ── DOM helpers ───────────────────────────────────────────────────────────────
 

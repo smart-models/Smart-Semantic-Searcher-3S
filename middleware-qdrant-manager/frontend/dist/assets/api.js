@@ -1,7 +1,7 @@
 // ── API client for Smart Semantic Searcher ──
 // ES module — every method maps one-to-one to a manager endpoint and resolves
 // to {ok, status, data, error, elapsed}; network errors are captured, not thrown.
-import { responseValidators as valid } from "/assets/models.js?v=71";
+import { responseValidators as valid } from "/assets/models.js?v=74";
 
 // The console is served by the manager itself, so the API base URL is always
 // the page origin; it is configured server-side via .env, never in the UI.
