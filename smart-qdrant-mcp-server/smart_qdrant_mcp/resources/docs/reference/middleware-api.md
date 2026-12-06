@@ -250,7 +250,13 @@ Starting a job requires `confirm_collection` to
 equal the path collection name exactly. Pause and cancel take effect at durable
 batch boundaries; resume continues from the last committed offset. If all batches
 were committed before finalization failed, resume retries verification and cutover
-without embedding the points again. While
+without embedding the points again. Under `PREVENT_UNOPTIMIZED=true` a batch
+write (`wait=true`) is held until Qdrant indexes every deferred point, which
+can outlast `QDRANT_TIMEOUT` while the optimizer catches up with the new
+vectors. A batch write that fails transiently is therefore written again, up to
+five attempts, each after Qdrant reports no deferred points; one wait lasts at
+most 30 minutes, after which the job fails and can be resumed. A failed job's
+`error` names the underlying exception even when it carries no message. While
 regeneration is active, collection and point mutations that could invalidate
 the job are rejected.
 

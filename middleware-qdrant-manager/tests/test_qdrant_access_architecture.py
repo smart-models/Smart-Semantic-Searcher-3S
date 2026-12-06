@@ -193,7 +193,8 @@ _MUTATION_REVIEWS = {
     ),
     ("services/vector_reindex.py", "_run_batches", "update_vectors"): (
         "owner=reindex batch writer; guard=persisted reindex lock; "
-        "retry=resume from durable batch checkpoint; cache=active metadata at finalize"
+        "retry=same batch again after deferred points drain (idempotent set), "
+        "then resume from durable batch checkpoint; cache=active metadata at finalize"
     ),
 }
 

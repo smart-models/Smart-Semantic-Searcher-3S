@@ -13,6 +13,7 @@ from qdrant_middleware.core.config import Settings
 from qdrant_middleware.core.mutation_coordinator import MutationCoordinator
 from qdrant_middleware.repositories.qdrant_collections import (
     get_embedding_metadata_state,
+    is_transient_qdrant_read,
     patch_embedding_metadata,
 )
 from qdrant_middleware.schemas.embedding_contract import (
@@ -33,6 +34,38 @@ REINDEX_PAYLOAD_FIELD = "text"
 REINDEX_SCROLL_BATCH = 256
 REINDEX_INVALID_ID_LIMIT = 20
 ACTIVE_JOB_STATUSES = {"running", "paused", "interrupted", "finalizing"}
+# A batch write that fails transiently (typically a wait=true write held past
+# QDRANT_TIMEOUT while Qdrant indexes deferred points) is written again after
+# the backlog drains, at most this many times in all.
+REINDEX_WRITE_ATTEMPTS = 5
+REINDEX_DEFERRED_POLL_SECONDS = 5.0
+# How long one drain may take before the job fails (and can be resumed).
+REINDEX_DEFERRED_WAIT_SECONDS = 1800.0
+
+
+def describe_error(exc: BaseException) -> str:
+    """Return a non-empty description of an error and the errors it wraps.
+
+    An error with its own message is described by that message alone.
+    Transport failures such as ``httpx.ReadTimeout`` often stringify to an
+    empty message, and the Qdrant client wraps them again: those are described
+    by the chain of type names (and messages) down to the root cause, so a
+    failed job still says what happened.
+    """
+    message = str(exc).strip()
+    if message:
+        return message
+    parts: list[str] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        message = str(current).strip()
+        name = type(current).__name__
+        parts.append(f"{name}: {message}" if message else name)
+        source = getattr(current, "source", None)
+        current = source if isinstance(source, BaseException) else current.__cause__
+    return " <- ".join(parts)
 
 
 def _utc_now() -> str:
@@ -566,7 +599,47 @@ class VectorReindexManager:
             raise
         except Exception as exc:  # state must survive every background failure
             log.exception("Vector reindex failed for '%s'", collection_name)
-            await self._mark_failed(client, collection_name, settings, str(exc))
+            await self._mark_failed(
+                client, collection_name, settings, describe_error(exc)
+            )
+
+    @staticmethod
+    async def _wait_for_deferred_points(
+        client: AsyncQdrantClient,
+        collection_name: str,
+        settings: Settings,
+    ) -> None:
+        """Wait until Qdrant reports no deferred points, within a fixed budget.
+
+        Raises:
+            RuntimeError: Points were still deferred when the budget ran out.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + REINDEX_DEFERRED_WAIT_SECONDS
+        while True:
+            await asyncio.sleep(REINDEX_DEFERRED_POLL_SECONDS)
+            try:
+                info, _, _, _ = await get_embedding_metadata_state(
+                    client, collection_name, settings
+                )
+            except Exception as exc:  # noqa: PERF203 - a slow read is not final
+                if not is_transient_qdrant_read(exc):
+                    raise
+                deferred = None
+            else:
+                queue = getattr(info, "update_queue", None)
+                deferred = getattr(queue, "deferred_points", None) or 0
+            if deferred == 0:
+                return
+            if loop.time() >= deadline:
+                raise RuntimeError(
+                    f"Qdrant still had {deferred} deferred points after "
+                    f"{REINDEX_DEFERRED_WAIT_SECONDS:.0f} s; resume the job once "
+                    "the collection has finished optimizing"
+                    if deferred is not None
+                    else "Qdrant could not be read while waiting for deferred "
+                    f"points for {REINDEX_DEFERRED_WAIT_SECONDS:.0f} s"
+                )
 
     async def _run_batches(
         self,
@@ -651,20 +724,46 @@ class VectorReindexManager:
                     "Smart Embedder dense dimension changed during reindex"
                 )
 
-            await client.update_vectors(
-                collection_name=collection_name,
-                points=[
-                    models.PointVectors(
-                        id=record.id,
-                        vector={
-                            job.target_vectors.dense: embedding.dense,
-                            job.target_vectors.sparse: embedding.sparse,
-                        },
+            points = [
+                models.PointVectors(
+                    id=record.id,
+                    vector={
+                        job.target_vectors.dense: embedding.dense,
+                        job.target_vectors.sparse: embedding.sparse,
+                    },
+                )
+                for record, embedding in zip(records, embeddings)
+            ]
+            for attempt in range(1, REINDEX_WRITE_ATTEMPTS + 1):
+                try:
+                    await client.update_vectors(
+                        collection_name=collection_name,
+                        points=points,
+                        wait=True,
                     )
-                    for record, embedding in zip(records, embeddings)
-                ],
-                wait=True,
-            )
+                    break
+                except Exception as exc:
+                    # Under PREVENT_UNOPTIMIZED a wait=true write is held until
+                    # the optimizer indexes every deferred point, which can
+                    # outlast QDRANT_TIMEOUT; Qdrant still stores the write.
+                    # Setting the same vectors on the same ids is idempotent,
+                    # so wait for the backlog to drain and write the batch again.
+                    if (
+                        not is_transient_qdrant_read(exc)
+                        or attempt == REINDEX_WRITE_ATTEMPTS
+                    ):
+                        raise
+                    log.warning(
+                        "Reindex batch write for '%s' failed (%s, attempt %d/%d); "
+                        "waiting for Qdrant to index deferred points",
+                        collection_name,
+                        describe_error(exc),
+                        attempt,
+                        REINDEX_WRITE_ATTEMPTS,
+                    )
+                    await self._wait_for_deferred_points(
+                        client, collection_name, settings
+                    )
 
             # Serialize the control read and checkpoint write with pause/cancel.
             # Otherwise the worker can overwrite a control request with a stale

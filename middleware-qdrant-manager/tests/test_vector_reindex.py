@@ -23,8 +23,12 @@ from qdrant_middleware.schemas.embedding_contract import (
     EmbedderContractInfo,
     EmbeddingContract,
 )
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
+
+import qdrant_middleware.services.vector_reindex as vector_reindex
 from qdrant_middleware.services.vector_reindex import (
     VectorReindexManager,
+    describe_error,
     preflight_reindex,
 )
 
@@ -689,3 +693,136 @@ async def test_active_job_blocks_mutations_but_allows_query_compatibility_check(
     assert cancelled.status == "cancelled"
     assert started.target_vectors.dense in client.deleted_names
     assert started.target_vectors.sparse in client.deleted_names
+
+
+class _DeferringQdrant(_Qdrant):
+    """Qdrant double whose batch writes time out while points are deferred."""
+
+    def __init__(self, payloads, *, timeouts, deferred_polls, write_error=None):
+        super().__init__(payloads)
+        self.timeouts = timeouts
+        self.deferred_polls = list(deferred_polls)
+        self.write_error = write_error
+        self.write_calls = 0
+        self.queue_reads = 0
+
+    async def get_collection(self, _collection_name):
+        deferred = self.deferred_polls.pop(0) if self.deferred_polls else 0
+        self.queue_reads += 1
+        return SimpleNamespace(
+            config=self.config,
+            update_queue=SimpleNamespace(length=0, deferred_points=deferred),
+        )
+
+    async def update_vectors(self, **kwargs):
+        self.write_calls += 1
+        if self.write_error is not None:
+            raise self.write_error
+        if self.timeouts:
+            self.timeouts -= 1
+            # Qdrant stores the write even when the caller times out.
+            await super().update_vectors(**kwargs)
+            raise ResponseHandlingException(httpx.ReadTimeout(""))
+        return await super().update_vectors(**kwargs)
+
+
+@pytest.fixture
+def fast_deferred_wait(monkeypatch):
+    monkeypatch.setattr(vector_reindex, "REINDEX_DEFERRED_POLL_SECONDS", 0)
+
+
+async def test_batch_write_timeout_waits_for_deferred_points_and_finishes(
+    fast_deferred_wait,
+):
+    client = _DeferringQdrant(
+        [{"text": "one"}, {"text": "two"}], timeouts=2, deferred_polls=[]
+    )
+    manager = VectorReindexManager()
+    await manager.start(client, _Embedder(), "docs", _settings())
+    await _wait_for_worker(manager)
+    _, contract, active_vectors, job = await get_embedding_metadata_state(
+        client, "docs", _settings()
+    )
+
+    assert job is None or job.status != "failed", job
+    assert contract == _contract("b")
+    assert active_vectors.dense != "dense"
+    assert client.write_calls == 3
+
+
+async def test_batch_write_retry_waits_until_deferred_points_drain(
+    fast_deferred_wait,
+):
+    client = _DeferringQdrant([{"text": "one"}], timeouts=1, deferred_polls=[])
+    left_at_retry = []
+    original = client.update_vectors
+
+    async def recording_update_vectors(**kwargs):
+        if client.write_calls == 1:
+            left_at_retry.append(list(client.deferred_polls))
+        return await original(**kwargs)
+
+    client.update_vectors = recording_update_vectors
+    manager = VectorReindexManager()
+    await manager.start(client, _Embedder(), "docs", _settings())
+    client.deferred_polls = [3000, 120, 0]
+    await _wait_for_worker(manager)
+    _, contract, _, job = await get_embedding_metadata_state(
+        client, "docs", _settings()
+    )
+
+    assert job is None or job.status != "failed", job
+    assert contract == _contract("b")
+    assert client.write_calls == 2
+    assert left_at_retry == [[]]
+
+
+async def test_deferred_points_that_never_drain_fail_the_job_resumably(
+    fast_deferred_wait, monkeypatch
+):
+    monkeypatch.setattr(vector_reindex, "REINDEX_DEFERRED_WAIT_SECONDS", 0)
+    client = _DeferringQdrant([{"text": "one"}], timeouts=1, deferred_polls=[])
+    manager = VectorReindexManager()
+    await manager.start(client, _Embedder(), "docs", _settings())
+    client.deferred_polls = [500] * 50
+    await _wait_for_worker(manager)
+    _, contract, _, job = await get_embedding_metadata_state(
+        client, "docs", _settings()
+    )
+
+    assert job is not None and job.status == "failed"
+    assert "deferred points" in job.error
+    assert contract == _contract("a")
+
+
+async def test_non_transient_batch_write_error_is_not_retried(fast_deferred_wait):
+    error = UnexpectedResponse(
+        status_code=400,
+        reason_phrase="Bad Request",
+        content=b'{"status":{"error":"wrong vector"}}',
+        headers=httpx.Headers(),
+    )
+    client = _DeferringQdrant(
+        [{"text": "one"}], timeouts=0, deferred_polls=[], write_error=error
+    )
+    manager = VectorReindexManager()
+    await manager.start(client, _Embedder(), "docs", _settings())
+    await _wait_for_worker(manager)
+    _, _, _, job = await get_embedding_metadata_state(client, "docs", _settings())
+
+    assert job is not None and job.status == "failed"
+    assert client.write_calls == 1
+
+
+def test_describe_error_names_an_empty_wrapped_timeout():
+    try:
+        try:
+            raise httpx.ReadTimeout("")
+        except httpx.ReadTimeout as exc:
+            raise ResponseHandlingException(exc) from exc
+    except ResponseHandlingException as wrapped:
+        assert describe_error(wrapped) == "ResponseHandlingException <- ReadTimeout"
+
+
+def test_describe_error_keeps_an_explicit_message():
+    assert describe_error(RuntimeError("count drift")) == "count drift"
