@@ -13,6 +13,7 @@ app factory imports this module in every profile.
 import asyncio
 import contextlib
 import logging
+import math
 from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol, Sequence, TypeVar
@@ -364,6 +365,10 @@ class InProcessEmbedder:
             len(vector) != MINI_DENSE_DIMENSION for vector in vectors
         ):
             raise HTTPException(502, "dense dimension mismatch")
+        # Same rule as the Smart Embedder client: a NaN or infinite component
+        # would be stored and silently break similarity, so fail the request.
+        if any(not math.isfinite(value) for vector in vectors for value in vector):
+            raise HTTPException(502, "invalid dense vector")
         return vectors
 
     async def rerank(

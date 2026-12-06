@@ -503,6 +503,29 @@ async def test_wrong_dimension_is_rejected(tmp_path):
     await embedder.close()
 
 
+class _NonFiniteModel:
+    """Dense model double whose first component is ``value``."""
+
+    def __init__(self, value: float):
+        self.value = value
+
+    def embed(self, texts, batch_size):
+        for _ in texts:
+            yield [self.value] + [0.0] * (MINI_DENSE_DIMENSION - 1)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+async def test_non_finite_dense_vector_is_rejected(tmp_path, value):
+    embedder = await _ready_embedder(tmp_path, _NonFiniteModel(value))
+
+    with pytest.raises(HTTPException) as info:
+        await embedder.embed(["x"])
+
+    assert info.value.status_code == 502
+    assert info.value.detail == "invalid dense vector"
+    await embedder.close()
+
+
 async def test_empty_input_does_not_touch_the_model(tmp_path):
     fake = FakeModel()
     embedder = await _ready_embedder(tmp_path, fake)
