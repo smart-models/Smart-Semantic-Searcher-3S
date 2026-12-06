@@ -30,3 +30,9 @@ services:
     # passages, one at a time).
     mem_limit: 4g
     cpus: ${MINI_CPU_LIMIT:-4}
+  smart-qdrant-mcp:
+    environment:
+      # No Smart Embedder runs under mini, so its client token opens nothing:
+      # the preflight ignores SMART_EMBEDDER_* here, and withholding the token
+      # keeps the MCP collision check from refusing what the preflight passed.
+      SMART_EMBEDDER_CLIENT_TOKEN: ""

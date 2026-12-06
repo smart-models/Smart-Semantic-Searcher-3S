@@ -359,7 +359,7 @@ Every variable below is read once at process start
 | `MCP_RETRY_ATTEMPTS` | `3` | Total attempts for transient 5xx/429/timeout/connection failures on safe reads. Read-only POST endpoints opt in explicitly; mutating requests are never retried automatically. |
 | `MCP_RETRY_BACKOFF_SECONDS` | `0.5` | Initial exponential-backoff delay between retries. |
 | `MIDDLEWARE_CLIENT_TOKEN` | _(empty, required)_ | Bearer token this server presents to the middleware, which auto-accepts it under the reserved label `@mcp`. Must differ from every token in `MCP_API_TOKENS`; the server refuses to start if any collide. |
-| `SMART_EMBEDDER_CLIENT_TOKEN` | _(empty)_ | Never used to call anything — this server never talks to Smart Embedder. Read only so startup validation can also refuse a collision between it and `MCP_API_TOKENS`. |
+| `SMART_EMBEDDER_CLIENT_TOKEN` | _(empty)_ | Never used to call anything — this server never talks to Smart Embedder. Read only so startup validation can also refuse a collision between it and `MCP_API_TOKENS`. Under the `mini` profile `compose.mini.yml` passes it empty: no Smart Embedder runs there. |
 | `MCP_ALLOW_UNAUTHENTICATED_LOCAL` | `false` | Serve without authentication when `MCP_API_TOKENS` is empty in `static` mode; requires a loopback `MCP_BIND_HOST`. |
 
 ## Behaviour contracts

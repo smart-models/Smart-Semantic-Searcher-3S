@@ -241,6 +241,18 @@ def test_mini_shape_rejects_any_smart_embedder_service():
     assert any("smart-embedder" in error for error in mini_errors(config))
 
 
+def test_mini_shape_withholds_the_embedder_token_from_the_mcp_server():
+    config = resolved_mini_config()
+    config["services"]["smart-qdrant-mcp"]["environment"] = {
+        "SMART_EMBEDDER_CLIENT_TOKEN": ""
+    }
+    assert mini_errors(config) == []
+    config["services"]["smart-qdrant-mcp"]["environment"] = {
+        "SMART_EMBEDDER_CLIENT_TOKEN": "leftover"
+    }
+    assert any("SMART_EMBEDDER_CLIENT_TOKEN" in error for error in mini_errors(config))
+
+
 def test_mini_shape_requires_the_mini_image_and_offline_in_process_backend():
     for mutate in (
         lambda m: m.update(image="hybrid-manager/middleware:local"),

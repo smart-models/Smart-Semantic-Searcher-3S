@@ -198,6 +198,15 @@ def _mini_violations(services: Mapping[str, Any]) -> list[str]:
         errors.append("service middleware must set HF_HUB_OFFLINE=1")
     if environment.get("EMBEDDING_BACKEND") != "inprocess":
         errors.append("service middleware must set EMBEDDING_BACKEND=inprocess")
+    mcp = services.get("smart-qdrant-mcp")
+    mcp_environment = mcp.get("environment") if isinstance(mcp, Mapping) else None
+    if isinstance(mcp_environment, Mapping) and mcp_environment.get(
+        "SMART_EMBEDDER_CLIENT_TOKEN"
+    ):
+        errors.append(
+            "service smart-qdrant-mcp must not receive SMART_EMBEDDER_CLIENT_TOKEN "
+            "in the mini shape: no Smart Embedder runs, and the preflight ignores it"
+        )
     dependency = (middleware.get("depends_on") or {}).get(MINI_INIT, {})
     if dependency.get("condition") != "service_completed_successfully":
         errors.append(f"service middleware must wait for successful {MINI_INIT}")
