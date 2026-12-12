@@ -3,7 +3,7 @@
 // goes through assets/api.js; all pure logic lives in assets/models.js.
 
 // Version queries keep module caches in sync with index.html's ?v= bump.
-import { api } from "/assets/api.js?v=64";
+import { api } from "/assets/api.js?v=65";
 import {
   COLLECTIONS_HELP,
   COMMON_PAYLOAD_METADATA,
@@ -72,7 +72,7 @@ import {
   summarizeIngestIndexResult,
   applyIngestFieldMapping,
   validateQueryState,
-} from "/assets/models.js?v=74";
+} from "/assets/models.js?v=75";
 
 // ── DOM helpers ───────────────────────────────────────────────────────────────
 
@@ -895,7 +895,7 @@ function updateQueryUI() {
   // collection or service outage) is owned separately by applyLockdowns().
   const hybridActive = Boolean($("ql-query").value.trim());
   const isRrf = document.querySelector('input[name="ql-fusion"]:checked').value === "rrf";
-  // Mini profile: no reranker, so the rerank state is forced off before it is read.
+  // Older middleware can explicitly disable reranking.
   if (!queryConfig.rerankAvailable) {
     $("ql-rerank").checked = false;
     $("ql-topk-en").checked = false;
@@ -934,7 +934,7 @@ function updateQueryUI() {
     !hybridActive || !rerankOn || !$("ql-topk-en").checked;
   $("ql-normalize").disabled = !hybridActive || !rerankOn;
   if (!queryConfig.rerankAvailable) {
-    const reason = "Not available in the mini profile";
+    const reason = "Reranking is unavailable on this server";
     for (const id of ["ql-rerank", "ql-topk-en", "ql-topk", "ql-normalize"]) {
       $(id).disabled = true;
     }
@@ -993,7 +993,7 @@ function updateQueryUI() {
   $("ql-query-mode").textContent = hybridActive
     ? (queryConfig.rerankAvailable
       ? "HYBRID SEARCH IS ACTIVE - DENSE + SPARSE RETRIEVAL AND OPTIONAL RERANKING"
-      : "HYBRID SEARCH IS ACTIVE - DENSE + SPARSE RETRIEVAL, NO RERANKER (MINI PROFILE)")
+      : "HYBRID SEARCH IS ACTIVE - DENSE + SPARSE RETRIEVAL, NO RERANKER")
     : "HYBRID SEARCH IS DISABLED - PAYLOAD-ONLY MODE FILTERING";
 
   $("ql-embedding-guard").innerHTML =

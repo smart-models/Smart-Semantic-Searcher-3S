@@ -40,11 +40,6 @@ def test_422_names_the_field_and_reason():
     ("code", "message"),
     [
         (
-            "rerank_unavailable",
-            "Reranking is not available in the mini profile. "
-            "Omit rerank or set it to false.",
-        ),
-        (
             "sparse_idf_required",
             "The mini profile computes BM25 in Qdrant, which needs the IDF "
             "modifier. Set sparse_idf to true.",

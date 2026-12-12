@@ -48,16 +48,16 @@ cross-encoder reranker. Dense finds paraphrases and synonyms; sparse finds
 rare identifiers and literal strings dense would smooth away. ColBERT /
 multivector search exists in no profile here — it is turned off at the
 embedding call by design, so "hybrid" always means dense + sparse + fusion +
-optional rerank. The CPU-only `mini` profile has **no reranker**: its sparse
-side is BM25 computed by Qdrant, `rerank` defaults to false, and
-`rerank=true` is refused with 422 `rerank_unavailable` — resend without it.
+optional rerank. Under `mini` Qdrant computes BM25 and the middleware
+runs Harrier and a Horizon Labs cross-encoder on CPU. Lower `rerank_top_k`
+to reduce CPU time. Startup calibration controls are operator settings
+described in `docs://reference/launcher-scripts`.
 `qdrant_check_health` names the profile (`basic`, `advanced` or `mini`).
 Theory and tuning: `docs://concepts/hybrid-search` and
 `docs://concepts/fusion-and-rerank`.
 
 Shipped defaults (`.env.example`, all reconfigurable): `limit=10` (max 50),
-`candidate_limit=50` (max 200), `fusion=rrf`, `rerank=true` (false under
-`mini`),
+`candidate_limit=50` (max 200), `fusion=rrf`, `rerank=true`,
 `rerank_top_k=20`, rerank input truncated at 1000 chars per hit,
 `rescore=true`, `oversampling=2.0` (both no-ops unless the collection is
 quantized). Every knob and when to touch it: `reference.md` § Search.

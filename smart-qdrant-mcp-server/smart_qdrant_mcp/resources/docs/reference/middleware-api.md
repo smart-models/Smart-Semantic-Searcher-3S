@@ -26,9 +26,8 @@ Client → middleware-qdrant-manager → Smart Embedder  (embed / rerank)
                                    → Qdrant           (store / search)
 ```
 
-Under the CPU-only `mini` profile the middleware embeds in-process instead:
-no Smart Embedder runs, Qdrant computes the sparse BM25 vector itself, and
-there is no reranker — see [Under the mini profile](#under-the-mini-profile).
+Under the CPU-only `mini` profile the middleware embeds and reranks in-process.
+Qdrant computes the sparse BM25 vector. See [Under the mini profile](#under-the-mini-profile).
 
 **What it owns:**
 
@@ -37,7 +36,7 @@ there is no reranker — see [Under the mini profile](#under-the-mini-profile).
    under `mini`, + sparse, TurboQuant, HNSW).
 2. **Ingest** — accept text chunks, embed them, upsert them into Qdrant.
 3. **Search** — embed a query, let Qdrant run server-side RRF/DBSF fusion,
-   optionally rerank through Smart Embedder's cross-encoder, return ranked
+   optionally rerank through the active cross-encoder, return ranked
    hits.
 4. **Operate** — liveness, dependency readiness, health, runtime counters, and
    Prometheus metrics, without querying dependencies on every monitoring
@@ -46,7 +45,7 @@ there is no reranker — see [Under the mini profile](#under-the-mini-profile).
 **What it is not:**
 
 - Not an embedding model host, except under `mini`. Every other profile gets
-  every vector from Smart Embedder; `mini` runs one small dense model on the
+  every vector from Smart Embedder; `mini` runs a dense model and a reranker on the
   middleware's own CPU and leaves the sparse side to Qdrant.
 - Not a Qdrant replacement or proxy for arbitrary Qdrant features. It exposes a
   deliberately narrower, opinionated surface.
@@ -125,7 +124,7 @@ isolated apps.
 | `qdrant_middleware/core/runtime.py` | Per-app runtime state: counters, embedder handle and lock. | Shared mutable state changes. |
 | `qdrant_middleware/api/routers/` | `collections`, `points`, `query` (all behind `require_bearer_auth` + `require_operational_readiness`), and `monitoring` (bearer auth with per-path exemptions, no readiness gate — see [Monitoring](#monitoring)). | An endpoint is added or its contract changes. |
 | `qdrant_middleware/clients/embedder.py` | The Smart Embedder client. | The embedder's HTTP contract changes. |
-| `qdrant_middleware/inprocess/` | The `mini` profile: its fixed constants (`profile.py`), embedding contract (`contract.py`), the init container's model download (`bootstrap.py`) and the in-process embedder that replaces the Smart Embedder client (`client.py`). Imported in every profile; `fastembed` loads only under `mini`. | The `mini` model, its BM25 options or its loading changes. |
+| `qdrant_middleware/inprocess/` | The `mini` profile: its fixed constants (`profile.py`), embedding contract (`contract.py`), model preparation (`bootstrap.py`), CPU calibration (`autotune.py`) and local embedding and reranking (`client.py`). Imported in every profile; `fastembed` loads only under `mini`. | The `mini` model, its BM25 options or its loading changes. |
 | `qdrant_middleware/clients/retry.py` | The shared exponential-backoff retry policy for transient 5xx/429/timeout/connection errors, against both Qdrant and Smart Embedder. | Retry semantics change. |
 | `qdrant_middleware/repositories/qdrant_collections.py` | Primary gateway for collection schema, metadata and payload-index I/O, including their caches and retry policy. | Collection/schema Qdrant access. |
 | `qdrant_middleware/api/routers/points.py` | Point CRUD/ingest endpoints and their direct point-level Qdrant calls. | Point reads or writes. |
@@ -426,9 +425,9 @@ POST /query/search
 | `collection_name` | env default | Target collection |
 | `limit` | 10 | Number of results to return |
 | `candidate_limit` | 50 | How many candidates to retrieve before fusion/rerank |
-| `rerank` | `QUERY_DEFAULT_RERANK` (shipped `true`), always `false` under `mini` | Enable cross-encoder reranking. Under `mini`, omit this field or send `false`. |
+| `rerank` | `QUERY_DEFAULT_RERANK` (shipped `true`) | Enable cross-encoder reranking. |
 | `rerank_top_k` | 20 | Number of candidates fed to the reranker |
-| `rerank_normalize` | `true` | Ask Smart Embedder to normalize reranker scores |
+| `rerank_normalize` | `true` | Normalize reranker scores |
 | `fusion` | `rrf` | Fusion method: `rrf` or `dbsf` |
 | `rrf_k` | `null` | Optional RRF rank constant (RRF only) |
 | `rrf_weights` | `null` | Optional `[dense, sparse]` non-negative weights (RRF only) |
@@ -571,8 +570,10 @@ authoritative ranges live in `.env.example` and are enforced by
 | `SMART_EMBEDDER_RERANK_BATCH_SIZE` | `32` | Maximum passages per rerank sub-batch. |
 | `SMART_EMBEDDER_EMBED_CONCURRENCY` | `4` | Maximum concurrent embedding sub-batches. |
 | `EMBEDDING_BACKEND` | `smart-embedder` | `smart-embedder` or `inprocess`. `compose.mini.yml` sets `inprocess` for the `mini` profile; set it by hand only for a native run. |
-| `INPROCESS_EMBED_THREADS` | `4` | ONNX Runtime threads of the in-process model, `1` to `64`; `mini` only. Compose passes it from `.env`. |
-| `INPROCESS_MODEL_DIR` | `/app/mini_model` | Where the in-process model is read from; the `middleware-mini-model` volume is mounted there read-only. `mini` only. |
+| `INPROCESS_EMBED_THREADS` | `4` | ONNX Runtime thread ceiling per in-process model (fixed with tuning off), `1` to `64`; `mini` only. Compose passes it from `.env`. |
+| `SMART_EMBEDDER_AUTOTUNE` | `quick` in Compose, `off` for native mini | Mini reads the process environment during preparation and serving. See [CPU calibration](#under-the-mini-profile). |
+| `SMART_EMBEDDER_AUTOTUNE_FORCE` | `false` | Mini init only. Ignore a compatible cached decision during preparation. |
+| `INPROCESS_MODEL_DIR` | `/app/mini_model` | Where both in-process models are read from; the `middleware-mini-model` volume is mounted there read-only. `mini` only. |
 
 ### Query defaults and limits
 
@@ -680,7 +681,7 @@ These hold regardless of configuration.
   including exact ranges for float and datetime.
 - **Background health probe** — every `HEALTH_PROBE_INTERVAL` seconds the
   middleware checks Qdrant and its embedding backend. Under `mini` it checks
-  the local model state and Qdrant version. `/readyz` returns 200 when both
+  both local models and the Qdrant version. `/readyz` returns 200 when both
   dependencies are ready, and 503 otherwise.
 - **HTTP timeout ownership** — before returning 504, the timeout layer cancels
   and awaits the request handler so it cannot start a later mutation. Completed
@@ -773,46 +774,48 @@ above still holds; these rules change or add to it.
   That keeps digits, needs no language, and does not stem. Qdrant 1.19.0 or
   later is required, the first release that accepts the `none` stemmer; the
   bundled image is v1.20.0.
-- **The model is prepared once, then read offline.** The one-shot
+- **Both models are prepared once, then read offline.** The one-shot
   `middleware-init-mini` container downloads the pinned files into
-  `revisions/<revision>/` of the `middleware-mini-model` volume and writes
-  the marker `.mini-model-complete` there last. The middleware mounts that
+  `revisions/<revision>/` for Harrier and `reranker/revisions/<revision>/`
+  for the reranker on the `middleware-mini-model` volume. It writes
+  the marker `.mini-model-complete` last in each directory. The middleware mounts that
   volume read-only at `INPROCESS_MODEL_DIR`, runs with `HF_HUB_OFFLINE=1`,
   and refuses a model whose marker does not match the pinned revision.
 - **A model update never touches the revision in use.** Each revision has
   its own directory, so an interrupted download leaves the previous one
   intact. Once a revision is complete, the init container keeps it and the
-  previous revision recorded by the init container, and deletes the rest.
+  previous revision of that model recorded by the init container, and deletes the rest.
   Going back one revision needs no network. The middleware mounts the volume read-only, so the init
   container cannot tell whether the new revision later loads; after two
   revision changes in a row, the oldest is gone even if the newest never
   loaded.
 - **Model loading can delay the first probe.** ONNX Runtime can hold the
-  interpreter lock during session creation. With the earlier, larger 0.6B
-  model the port took about 15–20 seconds to open from a local SSD volume and
-  116 seconds over a Windows bind mount; with `harrier-oss-v1-270m` the
-  middleware was healthy about 16 seconds after start on a local SSD volume.
+  interpreter lock during session creation. First startup also includes
+  model downloads and CPU calibration before the middleware starts.
   `compose.mini.yml` gives the middleware healthcheck a 180-second start period.
   Once the port opens, `/readyz` can still return 503 until the probe sees the
-  model ready and a reachable Qdrant with the required BM25 support. Its body adds
-  `embedder_detail` and `rerank_available: false`; the standard body is
+  two models ready and a reachable Qdrant with the required BM25 support. Its body adds
+  `embedder_detail` and `rerank_available: true`; the standard body is
   unchanged. `embedder_detail` is `null` once ready, otherwise one of
   `"loading"`, the load error (for example `"model not prepared: run the middleware-init-mini
   container"`), `"Qdrant <version> is older than 1.19.0: server-side BM25 is
   unavailable"` or `"Qdrant version could not be read: server-side BM25 needs
   1.19.0 or later"`. ONNX Runtime logs a harmless GPU device-discovery
   warning while it loads.
-- **One text at a time, searches first.** A search waits at most for the
-  passage already being embedded, plus the searches queued before it,
+- **One batch at a time, searches first.** A search waits at most for the
+  batch already being embedded, plus the searches queued before it,
   however many texts the running ingests have queued. The next inference
   starts only when the worker thread of the
   previous one has finished, even if its request timed out or its client
   went away. The cost: a steady stream of searches holds an ingest back.
-- **No reranker.** `rerank` defaults to `false` whatever
-  `QUERY_DEFAULT_RERANK` says, and an explicit `"rerank": true` is refused
-  with 422 `rerank_unavailable`. `/health` reports `embedder_profile: "mini"`
-  with `reranker` and `colbert` null, and the console disables its rerank
-  controls ("Not available in the mini profile").
+- **CPU reranking.** The middleware runs the quantized ONNX export of
+  [Horizon-Labs/multilingual-reranker-small](https://huggingface.co/Horizon-Labs/multilingual-reranker-small/tree/71cee4be46041e0d204350b57189e5903fe735e1)
+  locally. The tokenizer trims the longer input until the query and passage
+  fit in 384 tokens including special tokens. The default `rerank_normalize=true`
+  applies sigmoid to each logit. Set it to `false` for raw logits. Lower
+  `rerank_top_k` to reduce CPU time or set `rerank=false` for fusion alone.
+  The reranker appears in `/health` and leaves the embedding fingerprint
+  unchanged. Existing Harrier collections need no reindex for this update.
 - **The IDF modifier is always on.** BM25 needs it: `SPARSE_IDF=false` has no
   effect, and an explicit `sparse_idf: false` on create or on the schema
   toggles is refused with 422 `sparse_idf_required`. The console keeps IDF enabled
@@ -824,9 +827,31 @@ above still holds; these rules change or add to it.
   `profile: "mini"`, so a `basic` or `advanced` collection reports as
   incompatible (409 `embedding_contract_mismatch`), and the other way round.
   The contract also names the dense model, its revision and its dimension, so
-  a mini model change makes earlier mini collections incompatible too: those
+  a mini dense model change makes earlier mini collections incompatible too: those
   built with the earlier `Qdrant/Qwen3-Embedding-0.6B-onnx` (1024 dimensions)
   report 409 until reindexed. The existing reindex migrates either case.
+- **CPU calibration.** The mini init container runs a local benchmark after
+  preparing both models. It reads CPU affinity, physical RAM and cgroup v1/v2
+  limits under the same Docker quotas as the middleware. On Linux it also checks
+  available host memory. `INPROCESS_EMBED_THREADS` caps each thread pool,
+  with a ceiling of 32 during calibration to leave room for other threads.
+  The launcher’s `quick` default tries half and all of the effective thread
+  budget. `full` adds one thread and uses the median of three timed runs.
+  Each model gets its own settings. The tuner compares each warmed candidate
+  with singleton outputs and requires a 5% throughput gain to switch.
+  With 4 GiB it tries dense batches of 1 or 2 and rerank batches of 1, 2 or 4.
+  Below 4 GiB it drops the largest batch for each model. Below 3 GiB available
+  it skips measurements and uses singletons. Measurements stop for a model if
+  the init process peak RSS exceeds 70% of the memory budget. This is a startup
+  check, not a guarantee of peak memory for long production inputs.
+  The init logs its choices and atomically saves `.mini-autotune.json` in
+  the model volume. CPU, effective budgets, model pins, runtime versions and
+  mode must match for reuse. The serving process only reads the file and
+  falls back to singletons on a missing or invalid decision. `off` bypasses
+  calibration and the cache, preserving the configured thread count.
+  Use the [launcher controls](../scripts/README.md#startup-calibration-and-console-controls)
+  to force a fresh run. Native runs default to `off` unless
+  `SMART_EMBEDDER_AUTOTUNE` is exported for both preparation and serving.
 - **Its own container limits.** The mini middleware gets 4 GiB and a quota
   of four CPUs by default. To benchmark eight threads, set both
   `INPROCESS_EMBED_THREADS=8` and `MINI_CPU_LIMIT=8` on a Docker host with
@@ -872,7 +897,7 @@ above still holds; these rules change or add to it.
 - Publish the service on a public or wildcard address, or on a private one
   without authentication — `MIDDLEWARE_BIND_HOST` accepts only loopback or an
   RFC1918 address, and off loopback it requires a token.
-- Rerank, or use ColBERT, under `mini`: it has neither. Its BM25 is
+- Use ColBERT under `mini`. Its BM25 is
   language-neutral and does not stem, so the sparse branch treats "rotate"
   and "rotating" as distinct terms. The dense branch can still match by meaning.
 - Have the `mini` dense model read past the first 1024 tokens of a chunk
@@ -980,10 +1005,9 @@ it is destructive against `e2e_`-prefixed collections.
 | `502` from a search or ingest | An unretryable (or exhausted) Smart Embedder / Qdrant failure. | Check `/health` and the embedder's logs. |
 | `502` from every search while ingest still works | Smart Embedder is older than the middleware and rejects the `input_type` field a search sends (HTTP 422 upstream). | Upgrade Smart Embedder to the same release; its `/health` then reports `dense_query_prompt`. |
 | `503` on every protected route | `/readyz` is false: a dependency is unreachable in the cached probe. | `GET /health` for which one; under `mini`, also `GET /readyz` for its `embedder_detail`. |
-| `422` with `code: "rerank_unavailable"` | `mini` only: a search sent `"rerank": true`, and there is no reranker. | Omit `rerank` or set it to `false`. |
 | `422` with `code: "sparse_idf_required"` | `mini` only: a create or a schema-toggle update sent `sparse_idf: false`; Qdrant's BM25 needs the IDF modifier. | Send `sparse_idf: true`. |
 | `503` with `code: "embedder_loading"` | `mini` only: a request reached the in-process embedder while its model was loading. The readiness gate normally answers first with `dependencies_unavailable`. | Wait until `/readyz` answers 200. |
-| `503` with `code: "embedder_unavailable"` | `mini` only: the in-process model failed to load, most often with `model not prepared: run the middleware-init-mini container`. Not retryable. | Rerun `up cpu mini`, which runs `middleware-init-mini` first, and read that container's logs. |
+| `503` with `code: "embedder_unavailable"` | `mini` only: one of the in-process models failed to load, most often with `model not prepared: run the middleware-init-mini container`. Not retryable. | Rerun `up cpu mini`, which runs `middleware-init-mini` first, and read that container's logs. |
 | `/readyz` `embedder_detail` says Qdrant is older than 1.19.0, or that its version could not be read | `mini` only: server-side BM25 needs Qdrant 1.19.0 or later. | Upgrade Qdrant, or use the bundled one (`QDRANT_BUNDLED=true`). |
 | `409` "Collection vectors are being regenerated" | A reindex job is pending on the collection. | Poll `GET .../reindex`, or cancel it. |
 | `400` on ingest | The path escaped `data/`, or `chunk_id_key` collided with a reserved key. | See the ingest contract above. |

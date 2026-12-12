@@ -149,10 +149,17 @@ def _mini_pin(name):
     return match.group(1)
 
 
-def test_guide_links_the_mini_model_at_its_pinned_revision():
-    """The mini pin lives in the middleware, not in model_revisions.py."""
-    repository = _mini_pin("MINI_DENSE_REPOSITORY")
-    revision = _mini_pin("MINI_DENSE_REVISION")
+@pytest.mark.parametrize(
+    ("model", "pin"),
+    [
+        ("MINI_DENSE_REPOSITORY", "MINI_DENSE_REVISION"),
+        ("MINI_RERANKER_MODEL", "MINI_RERANKER_REVISION"),
+    ],
+)
+def test_guide_links_the_mini_model_at_its_pinned_revision(model, pin):
+    """The mini pins live in the middleware."""
+    repository = _mini_pin(model)
+    revision = _mini_pin(pin)
     text = GUIDE.read_text(encoding="utf-8")
     assert f"https://huggingface.co/{repository}/tree/{revision}" in text
     assert f"<code>{revision[:8]}</code> · {repository}" in text

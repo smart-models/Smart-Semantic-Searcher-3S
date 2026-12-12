@@ -64,11 +64,11 @@ def test_backend_defaults_to_smart_embedder():
     assert settings.inprocess_model_dir == Path("/app/mini_model")
 
 
-def test_inprocess_disables_rerank_even_when_default_rerank_is_true():
+def test_inprocess_supports_rerank():
     settings = make_settings(EMBEDDING_BACKEND="inprocess", QUERY_DEFAULT_RERANK="true")
 
-    assert settings.rerank_available is False
-    assert settings.effective_default_rerank is False
+    assert settings.rerank_available is True
+    assert settings.effective_default_rerank is True
 
 
 def test_standard_effective_default_rerank_follows_the_setting():
@@ -179,7 +179,7 @@ def test_query_defaults_use_the_effective_rerank():
 
     request = QueryRequest(collection_name="c", query="q").apply_defaults(inprocess)
 
-    assert request.rerank is False
+    assert request.rerank is True
 
 
 def test_sparse_params_keep_none_in_the_standard_profile():
@@ -293,7 +293,7 @@ def test_frontend_config_reports_rerank_availability():
         make_settings(EMBEDDING_BACKEND="inprocess", QUERY_DEFAULT_RERANK="true")
     )
 
-    assert '"rerankAvailable": false' in body
-    assert '"queryDefaultRerank": false' in body
-    assert payload["rerankAvailable"] is False
+    assert '"rerankAvailable": true' in body
+    assert '"queryDefaultRerank": true' in body
+    assert payload["rerankAvailable"] is True
     assert payload["sparseIdfRequired"] is True

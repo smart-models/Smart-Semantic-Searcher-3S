@@ -82,27 +82,17 @@ class SearchInput(BaseModel):
     )
     rerank: Optional[bool] = Field(
         default=None,
-        description=(
-            "Re-score fused hits with the cross-encoder reranker (e.g. true); "
-            "the mini profile has no reranker and refuses true with 422 "
-            "rerank_unavailable"
-        ),
+        description="Re-score fused hits with the cross-encoder reranker (e.g. true)",
     )
     rerank_top_k: Optional[int] = Field(
         default=None,
         ge=1,
         le=10000,
-        description=(
-            "How many fused hits to hand to the reranker (e.g. 25); unused "
-            "under the mini profile, which has no reranker"
-        ),
+        description="How many fused hits to hand to the reranker (e.g. 25)",
     )
     rerank_normalize: bool = Field(
         default=True,
-        description=(
-            "Normalise reranker scores to 0-1 before sorting (e.g. true); "
-            "unused under the mini profile, which has no reranker"
-        ),
+        description="Normalise reranker scores to 0-1 before sorting (e.g. true)",
     )
     filters: Optional[dict[str, Any]] = Field(
         default=None,

@@ -5,7 +5,11 @@ from types import SimpleNamespace
 import pytest
 
 from qdrant_middleware.inprocess.contract import build_mini_contract
-from qdrant_middleware.inprocess.profile import BM25_MODEL, MINI_DENSE_MODEL
+from qdrant_middleware.inprocess.profile import (
+    BM25_MODEL,
+    MINI_DENSE_MODEL,
+    MINI_RERANKER_MODEL,
+)
 from qdrant_middleware.schemas.embedding_contract import EmbeddingContract
 from qdrant_middleware.services import health_probe as hp
 
@@ -40,7 +44,7 @@ def _probe(qdrant, local):
     return hp.HealthProbe(qdrant, 60, embedder_url=None, local_embedder=local)
 
 
-async def test_probe_reports_the_mini_profile_and_no_reranker():
+async def test_probe_reports_the_mini_profile_and_reranker():
     probe = _probe(FakeQdrant("1.20.0"), FakeLocalEmbedder())
 
     await probe.probe_once()
@@ -52,7 +56,7 @@ async def test_probe_reports_the_mini_profile_and_no_reranker():
         "dense": MINI_DENSE_MODEL,
         "sparse": BM25_MODEL,
         "colbert": None,
-        "reranker": None,
+        "reranker": MINI_RERANKER_MODEL,
     }
     assert probe.embedder_detail is None
     assert probe.qdrant_version == "1.20.0"

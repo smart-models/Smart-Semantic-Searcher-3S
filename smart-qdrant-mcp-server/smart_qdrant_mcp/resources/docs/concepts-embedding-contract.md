@@ -25,7 +25,9 @@ Embedder container:
 - **`mini`**: `microsoft/harrier-oss-v1-270m` (fp32 ONNX) for dense
   vectors of 640 dimensions, reading only the first 1024 tokens of each
   chunk, and BM25 for the sparse side, computed by Qdrant from the full
-  text. No reranker and no ColBERT.
+  text. The local cross-encoder is `Horizon-Labs/multilingual-reranker-small`.
+  Mini has no ColBERT output. Neither reranking nor CPU calibration changes
+  the stored vectors’ compatibility fingerprint.
 
 ## Why this is a contract, not a tuning knob
 

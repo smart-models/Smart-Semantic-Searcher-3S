@@ -166,7 +166,7 @@ Every Unix flag has a PowerShell parameter with the same name in PascalCase.
 | Unix flag | PowerShell | Accepted by | Default | Effect |
 |---|---|---|---|---|
 | `--autotune <mode>` | `-Autotune <mode>` | `up`, `config` | configured mode or `quick` | Select `off`, `quick` or `full`; trims and lowercases the CLI value. |
-| `--force-autotune` | `-ForceAutotune` | `up` | off | Stop the selected embedder and request one forced preparation before ordinary startup. Requires effective `quick` or `full`. |
+| `--force-autotune` | `-ForceAutotune` | `up` | off | Stop the selected embedder (the middleware under `mini`) and request one forced preparation before ordinary startup. Requires effective `quick` or `full`. |
 | `--frontend` | `-Frontend` | `up`, `config` | configured `EXPOSE_FRONTEND` | Enable the middleware console. Requires the middleware. |
 | `--no-frontend` | `-NoFrontend` | `up`, `config` | configured `EXPOSE_FRONTEND` | Disable the middleware console. Requires the middleware. |
 | `--no-build` | `-NoBuild` | `up` | off | Reuse the existing images. |
@@ -286,24 +286,24 @@ that flag. A model change can make existing collections incompatible; see the
 
 ### The mini profile
 
-`mini` is the third model profile: CPU only, with the embedding done inside the
-middleware itself, so no Smart Embedder container runs and there is no
-reranker. Select it with `up cpu mini`, or with `SMART_EMBEDDER_PROFILE=mini`
+`mini` is the third model profile: CPU only, with embedding and reranking inside the
+middleware itself, so no Smart Embedder container runs.
+Select it with `up cpu mini`, or with `SMART_EMBEDDER_PROFILE=mini`
 in `.env` and `up cpu`; the command-line word beats `.env` as usual, so `.env`
 `mini` plus `up cpu basic` is an ordinary `basic` stack. `build`, `config`,
 `pull` and `restart` read the same setting, so they act on the mini stack too.
 
 | Under `mini` | What the launchers do |
 |---|---|
-| Compose files and profiles | The planned commands (`up`, `build`, `config`, `pull`, `restart`) add `compose.mini.yml` to `compose.yml` and enable the `mini` profile (plus `qdrant` under `QDRANT_BUNDLED=true`) instead of `cpu` or `gpu`. The overlay switches the middleware to its `middleware-mini` image and in-process backend; its preparation container `middleware-init-mini` downloads the pinned model into the `middleware-mini-model` volume once and exits. The recovery commands never add the overlay: `down`, and `logs` or `status` without a hardware word, enable the `mini` profile unconditionally, as they do `qdrant`. `verify` and `urls` add neither: `urls` runs no Compose, and the hardening check in `verify` resolves every shape itself, the mini one included. |
-| `up` | Builds, removes `smart-embedder-cpu`, `smart-embedder-gpu`, `smart-embedder-init-cpu` and `smart-embedder-init-gpu` (left over from a standard run) and an unused bundled Qdrant as usual, then starts the stack. There is no calibration step. |
+| Compose files and profiles | The planned commands (`up`, `build`, `config`, `pull`, `restart`) add `compose.mini.yml` to `compose.yml` and enable the `mini` profile (plus `qdrant` under `QDRANT_BUNDLED=true`) instead of `cpu` or `gpu`. The overlay switches the middleware to its `middleware-mini` image and in-process backend; its preparation container `middleware-init-mini` downloads both pinned models into the `middleware-mini-model` volume once and exits. The recovery commands never add the overlay: `down`, and `logs` or `status` without a hardware word, enable the `mini` profile unconditionally, as they do `qdrant`. `verify` and `urls` add neither: `urls` runs no Compose, and the hardening check in `verify` resolves every shape itself, the mini one included. |
+| `up` | Builds, removes `smart-embedder-cpu`, `smart-embedder-gpu`, `smart-embedder-init-cpu` and `smart-embedder-init-gpu` (left over from a standard run) and an unused bundled Qdrant as usual, then starts the stack. The mini init benchmarks CPU inference on the first start and reuses a compatible result. |
 | `restart` | Restarts the bundled Qdrant if there is one, the middleware, and `smart-qdrant-mcp` unless `MCP_SERVER_ENABLED=false`. Never a `smart-embedder-*` service. |
 | `urls` and the end of `up` | No Smart Embedder line. |
 | `verify` | The Smart Embedder's ACL joins no check. Values left in `SMART_EMBEDDER_API_TOKENS` or `SMART_EMBEDDER_CLIENT_TOKEN` earn the warning `SMART_EMBEDDER_* tokens are ignored under the mini profile`, which never quotes them. The overlay hands `smart-qdrant-mcp` an empty `SMART_EMBEDDER_CLIENT_TOKEN`, so its startup collision check ignores that token too. |
 | `gpu` hardware, or a GPU selector (`--gpu-device` / `-GpuDevice`) | Refused: `The mini profile runs on cpu only; use 'up cpu mini'.` Use `up cpu mini` and `urls cpu mini` to override `STACK_PROFILE=gpu`. For `verify`, set `STACK_PROFILE=cpu` in `.env`. A persistent `STACK_GPU_DEVICE` is ignored, as under `cpu`. |
 | `auto` hardware | `up auto mini` resolves to `cpu` and says `auto resolved to cpu for the mini profile`. The NVIDIA query still runs; its result is not used. |
 | `EMBEDDER_ONLY=true` (`--embedder-only` / `-EmbedderOnly`) | Refused: `EMBEDDER_ONLY=true has no embedder to keep under the mini profile.` |
-| A forced calibration (`--force-autotune` / `-ForceAutotune`) | Refused: `--force-autotune has no Smart Embedder to prepare under the mini profile.` |
+| A forced calibration (`--force-autotune` / `-ForceAutotune`) | Stops the middleware and runs `middleware-init-mini` once with force enabled. See [CPU calibration](../middleware-qdrant-manager/README.md#under-the-mini-profile). |
 | `EXPOSE_SMART_EMBEDDER_PORT` (`--private-embedder` / `-PrivateEmbedder`) | Ignored, without a warning: there is no Smart Embedder to publish, so `compose.embedder-private.yml` is never added. |
 
 Going back to `basic` or `advanced` needs nothing special: `up cpu basic` (or
@@ -343,12 +343,11 @@ bash stack.sh config cpu --autotune off --no-frontend
 
 The force flag requests one **forced preparation attempt for this invocation**.
 After verification and a successful build (unless skipped), the launcher removes
-the opposite hardware services as usual, stops the selected embedder and its
-named init service, then runs one temporary init container. That container uses
-the existing bootstrap, mounts, privilege drop and selected GPU; only its force
-value is true. Ordinary dependency-managed `up` follows with force=false in both
-normal init and serving containers. The normal init may run again and reuse the
-new compatible profile. Serving is unavailable during this preparation.
+unused services as usual. It stops Smart Embedder (the middleware under `mini`)
+and its named init service, then runs a temporary init container with the
+same mounts, privilege drop and hardware limits. Only that run has force
+enabled. Ordinary dependency-managed `up` follows with force disabled.
+The normal init may run again and reuse the new compatible profile. Serving is unavailable during this preparation.
 
 A calibration fallback can still return success with safe defaults; this flag
 does not guarantee successful measurements. If no compatible profile resulted,
@@ -455,7 +454,7 @@ the variables it consumes — see [Related documents](#related-documents).
 - Run Qdrant inside the stack (`QDRANT_BUNDLED=true`), published on loopback
   only and keyed by `QDRANT_API_KEY`, instead of pointing at an external one.
 - Run without a Smart Embedder at all (`up cpu mini`): the middleware embeds
-  in-process, on CPU, without a reranker.
+  and reranks in-process on CPU.
 
 **You cannot:**
 
@@ -467,8 +466,7 @@ the variables it consumes — see [Related documents](#related-documents).
 - Get a token printed by `urls`, with or without `--show-secrets`.
 - Start the bundled Qdrant without `QDRANT_API_KEY`, under `--embedder-only`,
   or on any address but `127.0.0.1`.
-- Run the `mini` profile on `gpu`, with `--embedder-only`, or with
-  `--force-autotune`.
+- Run the `mini` profile on `gpu` or with `--embedder-only`.
 
 ## Recipes
 
@@ -696,12 +694,6 @@ embedder-only stack: set `EMBEDDER_ONLY=false`, or pick `basic` or `advanced`.
 The warning `SMART_EMBEDDER_* tokens are ignored under the mini profile` is not
 a failure: `verify` passes, and the Smart Embedder tokens can stay for the day
 you switch back.
-
-**`--force-autotune has no Smart Embedder to prepare under the mini profile.`**
-A forced calibration (`--force-autotune` / `-ForceAutotune`, the same message
-on both launchers) prepares the Smart Embedder, and a `mini` stack runs none:
-its in-process model needs no calibration. Drop the flag. To recalibrate a
-standard stack, name its model: `up cpu basic --force-autotune`.
 
 **Frontend flags require the middleware.** Remove the explicit frontend flag for
 an embedder-only stack, or use `--full` / `-Full` to start the middleware.

@@ -282,7 +282,7 @@ services:
       start_period: 30s
     logging: *default-logging
 
-  # CPU-only "mini" profile (compose.mini.yml): downloads the pinned model into
+  # CPU-only "mini" profile (compose.mini.yml): downloads both pinned models into
   # the named volume once, then exits. Root only to chown the fresh volume; the
   # bootstrap drops to 1000:1000 before any network library loads.
   middleware-init-mini:

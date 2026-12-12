@@ -15,6 +15,7 @@ from qdrant_middleware.inprocess.profile import (
     MIN_QDRANT_VERSION,
     MINI_DENSE_MODEL,
     MINI_PROFILE,
+    MINI_RERANKER_MODEL,
 )
 from qdrant_middleware.middleware.metrics import qdrant_up
 
@@ -150,7 +151,7 @@ class HealthProbe:
             "dense": MINI_DENSE_MODEL,
             "sparse": BM25_MODEL,
             "colbert": None,
-            "reranker": None,
+            "reranker": MINI_RERANKER_MODEL,
         }
         self.embedder_contract = build_mini_contract().model_dump(mode="json")
 

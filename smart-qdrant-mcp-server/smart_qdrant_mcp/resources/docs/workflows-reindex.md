@@ -17,10 +17,9 @@ Moving a collection between `basic` or `advanced` and the CPU-only `mini`
 profile is such a change: a `mini` stack reports every `basic` or
 `advanced` collection as incompatible (409 `embedding_contract_mismatch`),
 and the same reindex, run on the `mini` stack, migrates it. There the job
-runs on CPU, one inference at a time, so it is far slower than on a GPU —
-indicatively about 0.3 chunks/s for ~500-token chunks on a 4-thread laptop.
-Read `eligible_points` from the preflight before starting, and expect a
-large collection to take hours.
+runs on CPU and yields to waiting searches between batches. Check
+`eligible_points` before starting and use observed progress to estimate
+completion time. CPU recalibration alone never requires a reindex.
 
 ## Always preflight first
 

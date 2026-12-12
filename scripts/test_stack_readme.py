@@ -154,7 +154,6 @@ def test_the_readme_states_that_two_stacks_are_not_supported():
         "The mini profile runs on cpu only",
         "EMBEDDER_ONLY=true has no embedder to keep under the mini profile",
         "SMART_EMBEDDER_* tokens are ignored under the mini profile",
-        "--force-autotune has no Smart Embedder to prepare under the mini profile",
         "bad interpreter",
         "token overlap",
         "never returns",

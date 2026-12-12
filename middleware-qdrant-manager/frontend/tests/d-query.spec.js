@@ -16,14 +16,12 @@ test.beforeEach(async ({ page }) => {
   await waitFieldsLoaded(page);
 });
 
-test("Q1 — rrf, rrf_k off, weights off, profile defaults", async ({ page, liveProfile }) => {
+test("Q1 — rrf, rrf_k off, weights off, profile defaults", async ({ page }) => {
   await page.locator("#ql-query").fill(QUERY_TEXT);
-  const rerank = liveProfile !== "mini";
-  await expect(page.locator("#ql-query-mode")).toHaveText(rerank
-    ? "HYBRID SEARCH IS ACTIVE - DENSE + SPARSE RETRIEVAL AND OPTIONAL RERANKING"
-    : "HYBRID SEARCH IS ACTIVE - DENSE + SPARSE RETRIEVAL, NO RERANKER (MINI PROFILE)");
-  await expect(page.locator("#ql-rerank")).toBeChecked({ checked: rerank });
-  await expect(page.locator("#ql-rerank")).toBeEnabled({ enabled: rerank });
+  await expect(page.locator("#ql-query-mode")).toHaveText(
+    "HYBRID SEARCH IS ACTIVE - DENSE + SPARSE RETRIEVAL AND OPTIONAL RERANKING");
+  await expect(page.locator("#ql-rerank")).toBeChecked();
+  await expect(page.locator("#ql-rerank")).toBeEnabled();
   await expect(page.locator("#ql-normalize")).toBeChecked();
 
   const payload = await requestJson(page);
@@ -31,7 +29,7 @@ test("Q1 — rrf, rrf_k off, weights off, profile defaults", async ({ page, live
     query: QUERY_TEXT,
     collection_name: D_QUERY,
     fusion: "rrf",
-    rerank,
+    rerank: true,
     rerank_normalize: true,
     limit: 10,
     candidate_limit: 50,
@@ -39,7 +37,7 @@ test("Q1 — rrf, rrf_k off, weights off, profile defaults", async ({ page, live
   expect(payload).not.toHaveProperty("rrf_k");
   expect(payload).not.toHaveProperty("rrf_weights");
   expect(payload).not.toHaveProperty("rerank_top_k");
-  if (rerank) expect(payload.with_payload).toContain("text");
+  expect(payload.with_payload).toContain("text");
 
   await runQuery(page);
   await expect(page.locator("#ql-results .alert-success")).toContainText(/Query completed/i);
@@ -142,14 +140,12 @@ test("Q5 — dbsf with candidate_limit=1 warns about ties", async ({ page }) => 
   expect((await alertTexts(page)).join(" | ")).not.toMatch(/tie-prone/i);
 });
 
-test("Q6 — rerank OFF drops rerank_top_k", async ({ page, liveProfile }) => {
+test("Q6 — rerank OFF drops rerank_top_k", async ({ page }) => {
   await page.locator("#ql-query").fill(QUERY_TEXT);
-  if (liveProfile !== "mini") {
-    await page.locator("#ql-topk-en").check();
-    await page.locator("#ql-topk").fill("7");
-    expect(await requestJson(page)).toMatchObject({ rerank: true, rerank_top_k: 7 });
-    await page.locator("#ql-rerank").uncheck();
-  }
+  await page.locator("#ql-topk-en").check();
+  await page.locator("#ql-topk").fill("7");
+  expect(await requestJson(page)).toMatchObject({ rerank: true, rerank_top_k: 7 });
+  await page.locator("#ql-rerank").uncheck();
   await expect(page.locator("#ql-topk-en")).toBeDisabled();
   await expect(page.locator("#ql-normalize")).toBeDisabled();
   const payload = await requestJson(page);
@@ -160,8 +156,7 @@ test("Q6 — rerank OFF drops rerank_top_k", async ({ page, liveProfile }) => {
   await expect(page.locator("#ql-results")).toContainText("reranked");
 });
 
-test("Q7 — rerank ON + Set rerank_top_k (1..200, <= candidate_limit)", async ({ page, liveProfile }) => {
-  test.skip(liveProfile === "mini", "Requires a reranker");
+test("Q7 — rerank ON + Set rerank_top_k (1..200, <= candidate_limit)", async ({ page }) => {
   await page.locator("#ql-query").fill(QUERY_TEXT);
   const max = await page.locator("#ql-topk").getAttribute("max");
   expect(max).toBe("200");
@@ -189,8 +184,7 @@ test("Q7 — rerank ON + Set rerank_top_k (1..200, <= candidate_limit)", async (
   await expect(page.locator("#ql-results .alert-success")).toBeVisible();
 });
 
-test("Q8 — rerank ON + normalize OFF sends rerank_normalize=false", async ({ page, liveProfile }) => {
-  test.skip(liveProfile === "mini", "Requires a reranker");
+test("Q8 — rerank ON + normalize OFF sends rerank_normalize=false", async ({ page }) => {
   await page.locator("#ql-query").fill(QUERY_TEXT);
   await page.locator("#ql-normalize").uncheck();
   expect(await requestJson(page)).toMatchObject({ rerank: true, rerank_normalize: false });
@@ -279,7 +273,7 @@ test("Q11 — empty query and no filters reports the ordered-by-ID first page", 
   expect((await alertTexts(page)).join(" | ")).not.toMatch(/ordered by ID/i);
 });
 
-test("Q12 — with_payload selection reaches the payload and the rendered results", async ({ page, liveProfile }) => {
+test("Q12 — with_payload selection reaches the payload and the rendered results", async ({ page }) => {
   const boxes = page.locator("#ql-payload-fields input");
   await expect(boxes.first()).toBeVisible();
   const values = await boxes.evaluateAll((els) => els.map((e) => e.value));
@@ -303,9 +297,8 @@ test("Q12 — with_payload selection reaches the payload and the rendered result
 
   // Hybrid + rerank must force "text" back in (the reranker reads it).
   await page.locator("#ql-query").fill(QUERY_TEXT);
-  const rerank = liveProfile !== "mini";
-  await expect(page.locator('#ql-payload-fields input[value="text"]')).toBeEnabled({ enabled: !rerank });
-  expect((await requestJson(page)).with_payload.includes("text")).toBe(rerank);
+  await expect(page.locator('#ql-payload-fields input[value="text"]')).toBeDisabled();
+  expect((await requestJson(page)).with_payload.includes("text")).toBe(true);
 });
 
 test("Q13 — Download results as JSON saves a file in addition to rendering", async ({ page }) => {
@@ -336,7 +329,7 @@ test("Q14 — server error renders readably without crashing the panel", async (
   await expect(page.locator("#ql-results .alert-success")).toBeVisible();
 });
 
-test("Q15 — ql-request-json preview tracks every control live, before Run", async ({ page, liveProfile }) => {
+test("Q15 — ql-request-json preview tracks every control live, before Run", async ({ page }) => {
   // Payload-only baseline.
   expect(await requestJson(page)).toMatchObject({ collection_name: D_QUERY, limit: 5 });
 
@@ -359,12 +352,8 @@ test("Q15 — ql-request-json preview tracks every control live, before Run", as
   await page.locator("#ql-balance").fill("0.6");
   expect((await requestJson(page)).rrf_weights).toEqual([1.2, 0.8]);
 
-  if (liveProfile === "mini") {
-    await expect(page.locator("#ql-normalize")).toBeDisabled();
-  } else {
-    await page.locator("#ql-normalize").uncheck();
-    expect(await requestJson(page)).toMatchObject({ rerank_normalize: false });
-  }
+  await page.locator("#ql-normalize").uncheck();
+  expect(await requestJson(page)).toMatchObject({ rerank_normalize: false });
 
   await condition(page, { field: "f_status", op: "eq", value: "s4" });
   expect((await requestJson(page)).filters).toEqual({ must: [{ key: "f_status", match: { value: "s4" } }] });

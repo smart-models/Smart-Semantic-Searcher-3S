@@ -1,9 +1,6 @@
 """API rules of the mini profile, and proof that BM25 documents flow unchanged.
 
-The mini profile refuses what it cannot do (reranking, a sparse vector without
-the IDF modifier) and otherwise reuses the ingest, search and reindex code of
-the standard profile. The standard backend keeps today's behaviour, pinned here
-by characterization tests.
+Mini requires sparse IDF and uses the shared search and reranking pipeline.
 """
 
 import asyncio
@@ -19,7 +16,6 @@ import qdrant_middleware.api.routers.query as query_router
 from qdrant_middleware.api.dependencies import get_embedder_client, get_qdrant_client
 from qdrant_middleware.clients.embedder import EmbeddingResult
 from qdrant_middleware.core.config import Settings
-from qdrant_middleware.inprocess.bootstrap import marker_path
 from qdrant_middleware.inprocess.client import InProcessEmbedder
 from qdrant_middleware.inprocess.contract import (
     build_mini_contract,
@@ -29,10 +25,10 @@ from qdrant_middleware.inprocess.profile import (
     BM25_MODEL,
     BM25_OPTIONS,
     MINI_DENSE_DIMENSION,
-    MINI_DENSE_REVISION,
     MINI_QUERY_PROMPT,
 )
 from qdrant_middleware.main import create_app
+from test_inprocess_embedder import _mark_prepared
 from qdrant_middleware.schemas.collections import CollectionReport
 from qdrant_middleware.schemas.embedding_contract import (
     EmbedderContractInfo,
@@ -43,13 +39,6 @@ from qdrant_middleware.services.vector_reindex import VectorReindexManager
 from test_vector_reindex import _contract, _Qdrant as _ReindexQdrant
 from test_vector_reindex import _wait_for_worker
 
-RERANK_DETAIL = {
-    "code": "rerank_unavailable",
-    "message": (
-        "Reranking is not available in the mini profile. "
-        "Omit rerank or set it to false."
-    ),
-}
 IDF_DETAIL = {
     "code": "sparse_idf_required",
     "message": (
@@ -89,6 +78,7 @@ class FakeQdrant:
         )
         self.upserted = []
         self.queries = []
+        self.points = []
 
     async def get_collection(self, collection_name):
         return SimpleNamespace(payload_schema={}, config=self.config)
@@ -98,7 +88,7 @@ class FakeQdrant:
 
     async def query_points(self, **kwargs):
         self.queries.append(kwargs)
-        return SimpleNamespace(points=[])
+        return SimpleNamespace(points=self.points)
 
 
 class StandardEmbedder:
@@ -134,11 +124,20 @@ def _settings(backend: str, model_dir: Path | None = None) -> Settings:
 
 async def _mini_embedder(model_dir: Path) -> tuple[Settings, InProcessEmbedder]:
     """Return mini settings and a loaded embedder over a fake dense model."""
-    marker = marker_path(model_dir)
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(MINI_DENSE_REVISION, encoding="utf-8")
+    _mark_prepared(model_dir)
     settings = _settings("inprocess", model_dir)
-    embedder = InProcessEmbedder(settings, model_factory=lambda *_: FakeModel())
+
+    def score(query, passage):
+        assert query == "scadenza"
+        return {"yesterday": -2.0, "tomorrow": 2.0}[passage]
+
+    embedder = InProcessEmbedder(
+        settings,
+        model_factory=lambda *_: FakeModel(),
+        reranker_factory=lambda *_: (
+            lambda query, block: [score(query, p) for p in block]
+        ),
+    )
     embedder.start_loading()
     for _attempt in range(500):
         if embedder.ready:
@@ -173,22 +172,38 @@ def recorded_searches(monkeypatch):
 # --- search: reranking ----------------------------------------------------
 
 
-async def test_search_with_rerank_true_is_422_rerank_unavailable(
-    tmp_path, recorded_searches
-):
+@pytest.mark.parametrize("normalize", [True, False])
+async def test_mini_search_reranks_text_and_keeps_fusion_scores(tmp_path, normalize):
     settings, embedder = await _mini_embedder(tmp_path)
-    async with _client(settings, FakeQdrant(), embedder) as client:
+    qdrant = FakeQdrant()
+    qdrant.points = [
+        SimpleNamespace(id="a", score=0.9, payload={"text": "yesterday"}),
+        SimpleNamespace(id="b", score=0.8, payload={"text": "tomorrow"}),
+        SimpleNamespace(id="c", score=0.7, payload={"text": "outside window"}),
+    ]
+    async with _client(settings, qdrant, embedder) as client:
         response = await client.post(
-            "/query/search", json={"query": "scadenza", "rerank": True}
+            "/query/search",
+            json={
+                "query": "scadenza",
+                "rerank": True,
+                "rerank_top_k": 2,
+                "rerank_normalize": normalize,
+                "with_payload": ["title"],
+            },
         )
-
-    assert response.status_code == 422
-    assert response.json()["detail"] == RERANK_DETAIL
-    assert recorded_searches == []
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["reranked"] is True
+    rows = data["results"]
+    assert [(r["id"], r["score"]) for r in rows] == [("b", 0.8), ("a", 0.9), ("c", 0.7)]
+    assert rows[0]["rerank_score"] == pytest.approx(0.880797 if normalize else 2)
+    assert rows[2]["rerank_score"] is None
+    assert all("text" not in row["payload"] for row in rows)
     await embedder.close()
 
 
-async def test_search_without_the_rerank_flag_does_not_rerank(
+async def test_mini_search_respects_default_and_explicit_opt_out(
     tmp_path, recorded_searches
 ):
     settings, embedder = await _mini_embedder(tmp_path)
@@ -201,7 +216,7 @@ async def test_search_without_the_rerank_flag_does_not_rerank(
     for response in (omitted, explicit):
         assert response.status_code == 200, response.text
         assert response.json()["reranked"] is False
-    assert [request.rerank for request in recorded_searches] == [False, False]
+    assert [request.rerank for request in recorded_searches] == [True, False]
     await embedder.close()
 
 

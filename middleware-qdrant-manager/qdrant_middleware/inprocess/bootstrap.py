@@ -1,7 +1,7 @@
 """Model preparation for the mini profile, run once by an init container.
 
 The init container starts as root, takes ownership of the model volume,
-drops to the unprivileged user and downloads the dense model at its pinned
+drops to the unprivileged user and downloads each model at its pinned
 Hugging Face revision into a directory of its own, ``revisions/<revision>``.
 A completion marker is written there only after the download succeeds; the
 middleware refuses to load a model whose marker does not match the pinned
@@ -31,6 +31,10 @@ from qdrant_middleware.inprocess.profile import (
     MINI_DENSE_FILES,
     MINI_DENSE_REPOSITORY,
     MINI_DENSE_REVISION,
+    MINI_RERANKER_DIR,
+    MINI_RERANKER_FILES,
+    MINI_RERANKER_MODEL,
+    MINI_RERANKER_REVISION,
     MODEL_MARKER_NAME,
 )
 
@@ -112,9 +116,9 @@ def _write_atomic(path: Path, text: str) -> None:
         raise
 
 
-def _missing_files(root: Path) -> list[str]:
+def _missing_files(root: Path, files: tuple[str, ...]) -> list[str]:
     """Return the pinned model files that are not regular files under ``root``."""
-    return [name for name in MINI_DENSE_FILES if not (root / name).is_file()]
+    return [name for name in files if not (root / name).is_file()]
 
 
 def _read_recent(model_dir: Path) -> list[str]:
@@ -150,6 +154,8 @@ def prepare_model(
     model_dir: Path,
     *,
     revision: str = MINI_DENSE_REVISION,
+    repository: str = MINI_DENSE_REPOSITORY,
+    files: tuple[str, ...] = MINI_DENSE_FILES,
     download: Callable[..., str] | None = None,
 ) -> Path:
     """Download one model revision into its own directory unless it is there.
@@ -157,6 +163,8 @@ def prepare_model(
     Args:
         model_dir: Root of the model volume.
         revision: Hugging Face commit to prepare; the pinned one by default.
+        repository: Hugging Face model repository.
+        files: Required files relative to the repository root.
         download: Replacement for ``huggingface_hub.snapshot_download``;
             when ``None`` the real function is imported lazily.
 
@@ -164,7 +172,9 @@ def prepare_model(
         The directory holding the model files.
     """
     target = model_path(model_dir, revision)
-    if read_marker(model_dir, revision) == revision and not _missing_files(target):
+    if read_marker(model_dir, revision) == revision and not _missing_files(
+        target, files
+    ):
         logger.info("Mini model already prepared at revision %s", revision)
     else:
         if download is None:
@@ -174,14 +184,14 @@ def prepare_model(
         logger.info("Downloading mini model revision %s", revision)
         target.mkdir(parents=True, exist_ok=True)
         download(
-            repo_id=MINI_DENSE_REPOSITORY,
+            repo_id=repository,
             revision=revision,
             local_dir=target,
-            allow_patterns=list(MINI_DENSE_FILES),
+            allow_patterns=list(files),
         )
         # snapshot_download does not fail when an allow_patterns entry matches
         # nothing, so verify the files before the marker vouches for them.
-        missing = _missing_files(target)
+        missing = _missing_files(target, files)
         if missing:
             raise RuntimeError(
                 f"Mini model download is incomplete, missing: {', '.join(missing)}"
@@ -222,6 +232,19 @@ def main() -> int:
     try:
         _drop_privileges(model_dir)
         prepare_model(model_dir)
+        # Keep pruning and offline rollback independent for each model.
+        prepare_model(
+            model_dir / MINI_RERANKER_DIR,
+            repository=MINI_RERANKER_MODEL,
+            revision=MINI_RERANKER_REVISION,
+            files=MINI_RERANKER_FILES,
+        )
+        from qdrant_middleware.inprocess.autotune import resolve_tuning
+
+        cap = int(os.getenv("INPROCESS_EMBED_THREADS", "4"))
+        if not 1 <= cap <= 64:
+            raise ValueError("INPROCESS_EMBED_THREADS must be between 1 and 64")
+        resolve_tuning(model_dir, cap, prepare=True)
     except Exception as exc:
         logger.error("Mini model preparation failed: %s: %s", type(exc).__name__, exc)
         return 1

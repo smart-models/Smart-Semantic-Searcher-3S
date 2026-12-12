@@ -258,9 +258,7 @@ def describe_error(exc: Exception) -> str:
                 "index (e.g. an integer against a keyword index) — fix the "
                 "filter, not the index."
             )
-        # A coded refusal (the mini profile's rerank_unavailable and
-        # sparse_idf_required) keeps its code: the message alone does not
-        # tell an agent which docs://troubleshooting row applies.
+        # Keep the code so agents can find the docs://troubleshooting entry.
         code = exc.detail.get("code") if isinstance(exc.detail, dict) else None
         if isinstance(code, str) and code:
             return f"Error: invalid request ({redact(code)}) — {redact(flat)}"

@@ -99,7 +99,7 @@ async def test_unhealthy_health_response_keeps_dependency_details(
 
 
 # The mini profile's /health: an in-process dense model, BM25 computed by
-# Qdrant, and neither a ColBERT model nor a reranker.
+# Qdrant, a CPU reranker and no ColBERT model.
 MINI_HEALTH = {
     **HEALTH,
     "embedder_profile": "mini",
@@ -107,7 +107,7 @@ MINI_HEALTH = {
         "dense": "microsoft/harrier-oss-v1-270m",
         "sparse": "qdrant/bm25",
         "colbert": None,
-        "reranker": None,
+        "reranker": "Horizon-Labs/multilingual-reranker-small",
     },
 }
 
@@ -117,7 +117,7 @@ def arm_mini(routes, *, readyz_status=200, readyz_body=None):
         "status": "ready",
         "qdrant": "reachable",
         "embedder_detail": None,
-        "rerank_available": False,
+        "rerank_available": True,
     }
     routes.add("GET", "/health", body=MINI_HEALTH)
     routes.add("GET", "/readyz", status=readyz_status, body=body)
@@ -125,25 +125,24 @@ def arm_mini(routes, *, readyz_status=200, readyz_body=None):
     routes.add("GET", "/stats", body=STATS)
 
 
-async def test_mini_profile_without_a_reranker_is_reported(call, routes):
+async def test_mini_profile_with_a_reranker_is_reported(call, routes):
     arm_mini(routes)
     out = await call("qdrant_check_health")
     assert not out.is_error
     assert "- **Embedder profile**: mini" in out
     assert "sparse=qdrant/bm25" in out
-    # A null reranker must not render as "None".
-    assert "reranker" not in out
+    assert "reranker=Horizon-Labs/multilingual-reranker-small" in out
     assert "None" not in out
 
 
-async def test_mini_profile_reports_that_reranking_is_unavailable(call, routes):
+async def test_mini_profile_reports_that_reranking_is_available(call, routes):
     arm_mini(routes)
     out = await call("qdrant_check_health")
-    assert "- **Reranking**: unavailable in this profile" in out
+    assert "- **Reranking**: unavailable in this profile" not in out
     arm_mini(routes)
     payload = json.loads(await call("qdrant_check_health", response_format="json"))
     assert payload["embedder_profile"] == "mini"
-    assert payload["rerank_available"] is False
+    assert payload["rerank_available"] is True
     assert payload["embedder_detail"] is None
 
 
@@ -155,7 +154,7 @@ async def test_mini_readiness_detail_says_why_the_embedder_is_not_ready(
         "qdrant": "reachable",
         "embedder": "unreachable",
         "embedder_detail": "loading",
-        "rerank_available": False,
+        "rerank_available": True,
     }
     routes.add("GET", "/health", body=MINI_HEALTH)
     routes.add("GET", "/livez", body={"status": "alive"})

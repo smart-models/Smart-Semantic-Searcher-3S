@@ -1146,7 +1146,7 @@ MINI_MATRIX = list(
 
 @pytest.mark.parametrize("mcp,published,bundled", MINI_MATRIX)
 def test_mini_up_plan_matrix(mcp, published, bundled):
-    """`up cpu mini` builds, clears the Smart Embedder, starts, and never tunes."""
+    """`up cpu mini` delegates ordinary calibration to the mini init service."""
     plan = mini_plan(
         "up",
         environment=QDRANT_ON if bundled else None,
@@ -1264,10 +1264,14 @@ def test_mini_rejects_embedder_only(environment, intent):
     assert str(error.value) == EMBEDDER_ONLY_MINI_ERROR
 
 
-def test_mini_rejects_a_forced_autotune():
-    """A forced calibration has no Smart Embedder to prepare under mini."""
-    with pytest.raises(ConfigurationError, match="mini profile"):
-        mini_plan("up", **{"force-autotune": "true", "autotune": "quick"})
+def test_mini_forced_autotune_stops_middleware_and_runs_its_init():
+    """Only the temporary mini init receives force=true."""
+    plan = mini_plan("up", **{"force-autotune": "true", "autotune": "quick"})
+    stop, run, up = [step.argv for step in plan.steps[-3:]]
+    assert stop[-3:] == ["stop", "middleware", "middleware-init-mini"]
+    assert run[-2:] == ["SMART_EMBEDDER_AUTOTUNE_FORCE=true", "middleware-init-mini"]
+    assert all("--profile" in cmd and "mini" in cmd for cmd in (stop, run, up))
+    assert plan.environment["SMART_EMBEDDER_AUTOTUNE_FORCE"] == "false"
 
 
 def test_mini_up_removes_smart_embedder_services():

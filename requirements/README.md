@@ -55,7 +55,7 @@ lint/test policy is in [pyproject.toml](../pyproject.toml). Frontend dependencie
 belong to [frontend/package.json](../middleware-qdrant-manager/frontend/package.json),
 and Smart Embedder model revisions to
 [model_revisions.py](../server-embedder-reranker/model_revisions.py).
-The middleware owns the mini model pin in
+The middleware owns the mini model pins in
 [inprocess/profile.py](../middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py).
 
 ## Behaviour contracts

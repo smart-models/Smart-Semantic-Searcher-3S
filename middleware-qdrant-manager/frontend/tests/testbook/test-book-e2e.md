@@ -1048,7 +1048,7 @@ Guard: incompatible collection or services down ⇒ `#panel-query` **inert** and
 
 ### 8.1 Q — Hybrid search controls and selected combinations
 
-On mini, run the hybrid cases with reranking off and verify the disabled controls. Q7, Q8 and the four rerank-on TB-QRY-003 variants require a reranker and apply to basic and advanced. Monitoring shows a dash for the absent reranker.
+Run the reranking cases on all profiles. On mini, Monitoring shows Horizon-Labs/multilingual-reranker-small.
 
 | ID | Combination | Expected |
 |---|---|---|

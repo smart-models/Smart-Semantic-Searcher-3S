@@ -22,10 +22,10 @@ command rather than a cloud contract.
 
 **Running well on consumer-grade hardware is a design constraint, not a side
 effect.** The models are small on purpose — 0.6B-class embedders and rerankers,
-not 7B ones — and only one service in the stack loads a model at all. With
-the basic and advanced profiles, a pre-start autotuner probes the machine
-and calibrates batch sizes and precision to it, so the stack tunes itself
-to your hardware instead of assuming a datacenter.
+not 7B ones — and only one service in the stack runs inference. By default,
+the first start benchmarks the available hardware and caches the result.
+Basic and advanced tune batch sizes and precision. Mini tunes CPU threads
+and batch sizes separately for embedding and reranking.
 
 **Your data stays on your machine — that is the reason this project exists.**
 No inference call goes out to a hosted AI API, the way AI features are usually
@@ -79,8 +79,9 @@ make a cloud-hosted agent private.
   port are each a switch, so you run only the modules you use and nothing
   unused stays reachable. All three model profiles use the same search API.
   With `basic` and `advanced`, Smart Embedder handles embedding and reranking.
-  With `mini`, the middleware runs a small Harrier model on CPU, Qdrant handles
-  keyword matching with BM25, and you get the fused results without a reranker.
+  With `mini`, the middleware runs Harrier for embedding and Horizon Labs’
+  multilingual cross-encoder for optional reranking, both on CPU. Qdrant
+  handles keyword matching with BM25.
   Collections remember the profile that created them. A reindex job carries
   them across when you switch.
 
@@ -143,9 +144,9 @@ needed:
 * [`hybrid-search-rerank.html`](guide/hybrid-search-rerank.html) — what hybrid
   search and reranking actually do.
 * [`embedding-models.html`](guide/embedding-models.html) — the models behind each
-  profile — BGE for basic, Qwen + MILCO for advanced, and Qwen with Qdrant BM25
-  for mini — along with their model sources and why ColBERT stays out of
-  the search.
+  profile — BGE for basic, Qwen + MILCO for advanced, and Harrier, Qdrant BM25
+  and the Horizon Labs reranker for mini — along with their sources and why
+  ColBERT stays out of the search.
 
 ## 🤝 How can I contribute?
 

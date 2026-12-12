@@ -25,6 +25,9 @@ prompts, instead of raw HTTP calls.
 Client / MCP client → smart-qdrant-mcp (MCP, 6337) → middleware-qdrant-manager (6336) → Smart Embedder / Qdrant
 ```
 
+Under `mini` the middleware runs embedding and reranking locally on CPU
+and Qdrant computes BM25. The MCP client uses the same tools on every profile.
+
 **What it is:**
 
 - A thin, stateless translation layer. Its complete surface covers every
@@ -194,7 +197,7 @@ route the tool can call.
 
 | Tool | Endpoints | What it does |
 |---|---|---|
-| `qdrant_search` | `POST /query/search` | Hybrid dense+sparse search with fusion (RRF/DBSF) and optional cross-encoder reranking (none under the `mini` profile). |
+| `qdrant_search` | `POST /query/search` | Hybrid dense+sparse search with fusion (RRF/DBSF) and optional cross-encoder reranking. |
 
 #### Collections (`tools/collections.py`)
 
@@ -528,9 +531,11 @@ qdrant_search {
 }
 ```
 Embeds the query, runs dense+sparse retrieval, fuses with RRF, reranks the top
-candidates (default `rerank=true`), and returns up to 5 ranked hits. The
-CPU-only `mini` profile has no reranker: there `rerank` defaults to false,
-and `rerank=true` is refused with 422 `rerank_unavailable`.
+candidates (default `rerank=true`), and returns up to 5 ranked hits. Under
+`mini` the middleware runs the cross-encoder locally on CPU. The operator
+can inspect CPU calibration in the mini init logs. The MCP tools expose
+model names and readiness through `qdrant_check_health`. For tuning controls
+see `docs://reference/launcher-scripts`.
 
 **Filtered search:**
 ```json
@@ -546,7 +551,7 @@ Every collection runs Qdrant strict mode, so `lang` must carry a `keyword`
 index first or the call is refused. See
 `docs://reference/filters` and `qdrant_list_payload_indexes`.
 
-**High-recall search with reranking (basic or advanced):**
+**High-recall search with reranking on any profile**
 ```json
 qdrant_search {
   "query": "rare edge case handling",
@@ -560,8 +565,7 @@ qdrant_search {
 Raises how many candidates each retriever fetches before fusion
 (`candidate_limit`) and how many fused hits reach the reranker
 (`rerank_top_k`), trading latency for a better chance of surfacing a hit that
-ranks low in either retriever alone. Under `mini`, widen `candidate_limit`
-and omit both rerank fields.
+ranks low in either retriever alone.
 
 ### Ingest
 
@@ -809,8 +813,8 @@ without the reranker and reports hit@1, recall@5, recall@10, MRR and nDCG@10,
 overall and per category. It exits non-zero when an overall metric falls more
 than 0.05 below `evals/retrieval_baseline.json` for the active embedder
 profile; `--write-baseline` records the current scores for that profile. It
-needs a seeded `basic` or `advanced` stack and the MCP token. The paired
-evaluation requests `rerank=true` on its second pass, which `mini` refuses.
+needs a seeded stack and the MCP token. The paired evaluation requests
+`rerank=true` on its second pass.
 
 ```bash
 python3 smart-qdrant-mcp-server/evals/retrieval_eval.py --token <MCP token>

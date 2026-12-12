@@ -45,7 +45,7 @@ and unexecuted cases; NF-COV2 checks that the ledger loses no case.
   offline under `node --test`; the `.spec.js` files run under Playwright.
 - The full run needs a disposable stack, Qdrant, an embedder, seeded fixtures
   and a token. Mocking one response does not make a whole spec hermetic.
-- For the mini console's disabled rerank controls and profile display, run
+- For the mini console's rerank controls and profile display, run
   `application-state.spec.js` in the intercepted suite. Its mini case uses
   mocked responses and requires no model download.
 - NF-COV1/NF-COV2 need no stack. X6 needs console assets and a browser,

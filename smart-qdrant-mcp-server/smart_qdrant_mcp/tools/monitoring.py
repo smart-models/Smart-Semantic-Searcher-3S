@@ -90,7 +90,7 @@ def register(mcp: MCPServer, ctx: ToolContext) -> None:
         this before concluding that a failing tool call is a request problem —
         an unready dependency looks identical from a single failure. Under the
         CPU-only mini profile it also says why the in-process embedder is not
-        ready yet and that reranking is unavailable.
+        ready yet and whether the profile supports reranking.
 
         Args:
             params (CheckHealthInput): Validated input containing:
@@ -110,14 +110,14 @@ def register(mcp: MCPServer, ctx: ToolContext) -> None:
                 "embedder_profile": str,    # "basic", "advanced" or "mini"
                 "embedder_models": {        # active model ids; null where the
                     "dense": str,           # profile provides none (advanced
-                    "sparse": str,          # and mini have no colbert model,
-                    "colbert": str | None,  # mini has no reranker)
+                    "sparse": str,          # and mini have no colbert model)
+                    "colbert": str | None,
                     "reranker": str | None
                 },
                 "embedder_detail": str | None,  # mini only: why the embedder
                                                 # is not ready ("loading", a
                                                 # load error, an old Qdrant)
-                "rerank_available": bool,   # mini only: always false
+                "rerank_available": bool,   # mini only: profile capability
                 "stats": {                  # in-memory counters
                     "uptime": str,
                     "uptime_seconds": int,

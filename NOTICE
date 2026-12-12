@@ -94,6 +94,11 @@ redistributed here, and keep their own licences:
   middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py. The
   middleware-init-mini container downloads it at runtime, only when the
   mini profile is selected.
+- The mini CPU reranker, Horizon-Labs/multilingual-reranker-small,
+  Copyright 2026 Horizon Labs, Apache License 2.0. Its weights and tokenizer
+  derive from mmBERT-small, Copyright (c) the mmBERT authors (Johns Hopkins
+  University CLSP), MIT License. The init container downloads the pinned
+  ONNX export with the upstream LICENSE and NOTICE.
 - The Qdrant image (qdrant/qdrant, Apache License 2.0), started only when
   QDRANT_BUNDLED=true.
 - Python packages listed under requirements/, and the base images named in

@@ -101,8 +101,8 @@ For the model guide, keep every model fact (architecture, parameters,
 dimensions, context, languages, license) consistent with the linked Hugging
 Face model cards and with `server-embedder-reranker/README.md`; keep the
 pinned-revision prefixes consistent with
-`server-embedder-reranker/model_revisions.py`, and the mini profile's dense
-revision with `middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py`
+`server-embedder-reranker/model_revisions.py`, and the mini profile's dense and reranker
+revisions with `middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py`
 (a plain link: `data-model-source` marks only the Smart Embedder pins that
 `scripts/test_guide_models.py` checks); and preserve the distinction
 between what a model can produce (BGE-M3 ColBERT on a direct call) and what the

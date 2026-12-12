@@ -20,6 +20,10 @@ from qdrant_middleware.inprocess.profile import (
     MINI_DENSE_FILES,
     MINI_DENSE_REPOSITORY,
     MINI_DENSE_REVISION,
+    MINI_RERANKER_DIR,
+    MINI_RERANKER_FILES,
+    MINI_RERANKER_MODEL,
+    MINI_RERANKER_REVISION,
     MODEL_MARKER_NAME,
 )
 
@@ -246,11 +250,32 @@ def _record_privilege_calls(monkeypatch, events):
     )
 
 
+def test_init_prepares_both_pins_once_and_keeps_separate_histories(
+    monkeypatch, tmp_path
+):
+    fake = FakeDownload()
+    monkeypatch.setenv("INPROCESS_MODEL_DIR", str(tmp_path))
+    monkeypatch.setattr(bootstrap_module, "_drop_privileges", lambda _: None)
+    monkeypatch.setattr(
+        bootstrap_module,
+        "prepare_model",
+        lambda root, **kwargs: prepare_model(root, download=fake, **kwargs),
+    )
+    assert main() == main() == 0
+    dense, reranker = fake.calls
+    assert dense["revision"] == MINI_DENSE_REVISION
+    assert reranker["repo_id"] == MINI_RERANKER_MODEL
+    assert reranker["revision"] == MINI_RERANKER_REVISION
+    assert reranker["allow_patterns"] == list(MINI_RERANKER_FILES)
+    assert _revisions(tmp_path) == {MINI_DENSE_REVISION}
+    assert _revisions(tmp_path / MINI_RERANKER_DIR) == {MINI_RERANKER_REVISION}
+
+
 def test_main_drops_privileges_before_downloading(monkeypatch, tmp_path):
     events: list[tuple] = []
     _record_privilege_calls(monkeypatch, events)
 
-    def fake_prepare(model_dir, *, download=None):
+    def fake_prepare(model_dir, **kwargs):
         events.append(("download", model_dir))
         return model_path(model_dir)
 
@@ -261,12 +286,12 @@ def test_main_drops_privileges_before_downloading(monkeypatch, tmp_path):
 
     kinds = [event[0] for event in events]
     assert kinds[0] == "chown"
-    assert kinds[-4:] == ["setgroups", "setgid", "setuid", "download"]
+    assert kinds[-5:] == ["setgroups", "setgid", "setuid", "download", "download"]
     assert ("setgroups", []) in events
     assert ("setgid", 1000) in events
     assert ("setuid", 1000) in events
     assert ("chown", 1000, 1000) in events
-    assert events[-1] == ("download", tmp_path)
+    assert events[-1] == ("download", tmp_path / MINI_RERANKER_DIR)
 
 
 def test_main_chowns_every_entry_of_the_tree(monkeypatch, tmp_path):
@@ -307,7 +332,10 @@ def test_main_skips_privilege_handling_when_not_root(monkeypatch, tmp_path):
     monkeypatch.setenv("INPROCESS_MODEL_DIR", str(tmp_path))
 
     assert main() == 0
-    assert events == [("download", tmp_path)]
+    assert events == [
+        ("download", tmp_path),
+        ("download", tmp_path / MINI_RERANKER_DIR),
+    ]
 
 
 def test_main_returns_one_and_logs_without_secrets_on_failure(
@@ -346,7 +374,10 @@ def test_main_reads_the_default_dir_when_the_variable_is_unset(monkeypatch):
     )
 
     assert main() == 0
-    assert seen == [Path(DEFAULT_MODEL_DIR)]
+    assert seen == [
+        Path(DEFAULT_MODEL_DIR),
+        Path(DEFAULT_MODEL_DIR) / MINI_RERANKER_DIR,
+    ]
 
 
 def test_bootstrap_imports_without_huggingface_hub():

@@ -460,8 +460,8 @@ class Settings(BaseSettings):
 
     @property
     def rerank_available(self) -> bool:
-        """Return whether a reranker is reachable (only with Smart Embedder)."""
-        return self.embedding_backend == "smart-embedder"
+        """Both embedding backends support reranking."""
+        return True
 
     @property
     def effective_default_rerank(self) -> bool:

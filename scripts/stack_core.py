@@ -168,9 +168,6 @@ MINI_GPU_ERROR = "The mini profile runs on cpu only; use 'up cpu mini'."
 MINI_EMBEDDER_ONLY_ERROR = (
     "EMBEDDER_ONLY=true has no embedder to keep under the mini profile."
 )
-MINI_FORCE_AUTOTUNE_ERROR = (
-    "--force-autotune has no Smart Embedder to prepare under the mini profile."
-)
 MINI_AUTO_MESSAGE = "auto resolved to cpu for the mini profile"
 
 
@@ -770,8 +767,6 @@ def resolve_settings(
     frontend_choice = switches["expose-frontend"]
     if force_autotune and command != "up":
         raise ConfigurationError("--force-autotune is supported only by up.")
-    if force_autotune and mini:
-        raise ConfigurationError(MINI_FORCE_AUTOTUNE_ERROR)
     if command not in STARTUP_CONTROL_COMMANDS and (
         "autotune" in cli or frontend_choice is not None
     ):
@@ -944,8 +939,15 @@ def build_up_plan(
         )
 
     if settings.force_autotune:
+        profile = MINI_PROFILE if settings.mini else settings.hardware
+        service = "middleware" if settings.mini else settings.selected_service
+        init = (
+            "middleware-init-mini" if settings.mini else settings.selected_init_service
+        )
         plan.messages.append(
-            "Forced autotune requested: the selected embedder will stop while "
+            "Forced autotune requested: the middleware will stop during calibration."
+            if settings.mini
+            else "Forced autotune requested: the selected embedder will stop while "
             "a temporary preparation container runs; normal startup follows."
         )
         plan.steps.append(
@@ -953,10 +955,10 @@ def build_up_plan(
                 [
                     *base,
                     "--profile",
-                    settings.hardware,
+                    profile,
                     "stop",
-                    settings.selected_service,
-                    settings.selected_init_service,
+                    service,
+                    init,
                 ],
                 "stop the selected embedder and preparation service before calibration",
             )
@@ -966,14 +968,14 @@ def build_up_plan(
                 [
                     *base,
                     "--profile",
-                    settings.hardware,
+                    profile,
                     "run",
                     "--rm",
                     "--no-deps",
                     "-T",
                     "--env",
                     "SMART_EMBEDDER_AUTOTUNE_FORCE=true",
-                    settings.selected_init_service,
+                    init,
                 ],
                 "run one temporary forced preparation for the selected embedder",
             )

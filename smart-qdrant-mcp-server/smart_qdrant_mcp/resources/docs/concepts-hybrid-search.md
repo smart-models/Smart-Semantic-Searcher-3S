@@ -65,8 +65,7 @@ and the `mini` profile have no ColBERT output at all. This stack's own ingest
 and query pipeline, however, requests dense and sparse only and explicitly
 turns ColBERT off at the embedding call — so even under `basic`, no ColBERT
 vectors are stored in Qdrant or used during `qdrant_search`. Hybrid search here means dense +
-sparse fusion in every profile, optionally reranked under `basic` and
-`advanced` (`mini` has no reranker).
+sparse fusion in every profile, with optional reranking in all three.
 
 ## Related tools
 

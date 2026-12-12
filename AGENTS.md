@@ -38,7 +38,7 @@ Client ────────────────────────�
 ```
 
 Under the CPU-only `mini` model profile no Smart Embedder runs: the middleware
-embeds in-process and Qdrant computes the sparse BM25 vector itself.
+embeds and reranks in-process and Qdrant computes the sparse BM25 vector itself.
 
 | Path | What it is |
 |---|---|
@@ -51,7 +51,7 @@ embeds in-process and Qdrant computes the sparse BM25 vector itself.
 | `stack.ps1` / `stack.sh` | **At the repository root.** The only supported way to build/start/stop the stack. |
 | `requirements/` | Direct pins for each service and its image variants, including `middleware-mini.txt`, plus development and CI inputs. Docker builds use the target's lock from `locks/`. See the [dependency reference](requirements/README.md) for the full input map and security overrides. |
 | `.github/` | Three workflows, `dependabot.yml`, the pull request template and the operator release checklist, documented in [`.github/AGENTS.md`](.github/AGENTS.md): `workflows/ci.yml` (every push to `main` and every PR), `workflows/dependency-audit.yml` (weekly OSV/SBOM cron that opens, updates and closes one deduplicated issue), `workflows/release-check.yml` (manual release checks and evidence), and `RELEASE_CHECKLIST.md`. Add a job to `ci.yml` when you add a suite. |
-| `compose.yml` / `Dockerfile` | Multi-target build (`middleware`, `middleware-mini`, `smart-qdrant-mcp`, `smart-embedder-cpu`, `smart-embedder-gpu`, plus non-network-facing `*-init-*` prep containers per hardware profile). `compose.yml` also defines the optional `qdrant` profile (`qdrant-init`, `qdrant`, image `qdrant/qdrant:v1.20.0`), started only under `QDRANT_BUNDLED=true`, and the `mini` profile's one-shot `middleware-init-mini`, which downloads the pinned model into the `middleware-mini-model` volume. |
+| `compose.yml` / `Dockerfile` | Multi-target build (`middleware`, `middleware-mini`, `smart-qdrant-mcp`, `smart-embedder-cpu`, `smart-embedder-gpu`, plus non-network-facing `*-init-*` prep containers per hardware profile). `compose.yml` also defines the optional `qdrant` profile (`qdrant-init`, `qdrant`, image `qdrant/qdrant:v1.20.0`), started only under `QDRANT_BUNDLED=true`, and the `mini` profile's one-shot `middleware-init-mini`, which downloads the pinned models into the `middleware-mini-model` volume. |
 | `compose.embedder-private.yml` | One-purpose overlay the launchers add when `EXPOSE_SMART_EMBEDDER_PORT=false`; withdraws the host port publish with `ports: !reset []` (a plain `ports: []` would concatenate, not replace). |
 | `compose.gpu-device.yml` | Single physical GPU overlay; both GPU init and serving reservations use the UUID resolved by the launcher planner. |
 | `compose.mini.yml` | Overlay the launchers add, with `--profile mini`, under the CPU-only `mini` model profile: the middleware switches to the `middleware-mini` image and `EMBEDDING_BACKEND=inprocess`, mounts `middleware-mini-model` read-only and waits for `middleware-init-mini`. No Smart Embedder container runs; it adds no published port. |
@@ -304,8 +304,8 @@ an exit code, so read its output rather than `$LASTEXITCODE`.
 - Under the `mini` profile (`EMBEDDING_BACKEND=inprocess`, set only by
   `compose.mini.yml`) the middleware embeds in-process: `inprocess/` runs a
   pinned FastEmbed ONNX dense model on CPU and hands the sparse side to
-  Qdrant as server-side BM25 (Qdrant 1.19.0+). It has no reranker, stamps its
-  own `mini` contract, and `fastembed` exists only in the `middleware-mini`
+  Qdrant as server-side BM25 (Qdrant 1.19.0+). It reranks with a CPU
+  Horizon cross-encoder, stamps its own `mini` contract, and `fastembed` exists only in the `middleware-mini`
   image. Its rules live in the middleware README's "Under the mini profile".
 - The static console (`frontend/dist/`) is served in-process when
   `EXPOSE_FRONTEND=true`. It is **baked into the image** — rebuild and restart
@@ -341,7 +341,7 @@ an exit code, so read its output rather than `$LASTEXITCODE`.
 - Model repositories are pinned to **immutable Hugging Face commit revisions**
   in `model_revisions.py`. Updating a model means bumping the pinned revision
   and rerunning the CPU/GPU smoke tests — not chasing a moving `main`. The
-  `mini` profile's model pin is `MINI_DENSE_REVISION` in
+  `mini` profile's model pins are `MINI_DENSE_REVISION` and `MINI_RERANKER_REVISION` in
   `middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py`; its smoke
   is a CPU mini run (`up cpu mini`).
 - BASIC and safe ADVANCED profiles use one GPU lane. A measured ADVANCED
@@ -410,8 +410,8 @@ an exit code, so read its output rather than `$LASTEXITCODE`.
   The model profile `mini` (CLI word or `SMART_EMBEDDER_PROFILE=mini`) is a
   launcher choice too: the planned commands add `compose.mini.yml` and the
   `mini` Compose profile instead of `cpu`/`gpu`. It is CPU only, ignores
-  `EXPOSE_SMART_EMBEDDER_PORT`, and refuses `gpu`, `EMBEDDER_ONLY=true` and
-  `--force-autotune` — see `scripts/README.md`, "The mini profile".
+  `EXPOSE_SMART_EMBEDDER_PORT`, and refuses `gpu` and `EMBEDDER_ONLY=true`.
+  Mini tunes CPU threads and batch sizes in `middleware-init-mini` — see `scripts/README.md`, "The mini profile".
   The optional `STACK_GPU_DEVICE` selector is also launcher-owned. Automatic
   startup and selected-GPU paths use a shared host probe; the pure planner
   resolves one UUID and applies `compose.gpu-device.yml` to init and serving.
@@ -501,7 +501,7 @@ the change crosses a boundary:
 | Launcher, `.env.example`, Compose, port, volume, profile, or security | `py -m pytest scripts -q`, the CPU, GPU and mini Compose config checks in [Full verification pass](#full-verification-pass), and the relevant Docker validation. |
 | Frontend source or console behaviour | Rebuild the middleware image, run `npm run test:unit` and the intercepted Playwright specs, and run the destructive live suite only after reading its README. |
 | Any of the twelve [copied documents](#copied-documents) | Re-copy into `smart_qdrant_mcp/resources/docs/` in the same commit, then `py -m pytest smart-qdrant-mcp-server/tests/test_resources_docs.py -q`. |
-| Dependency pin or model revision | Rebuild the affected image, regenerate the matching lock from the verified image, run `py scripts\verify_dependencies.py` (network; audits the lock against OSV), and repeat both CPU and GPU smoke coverage where applicable. The `mini` model pin is `MINI_DENSE_REVISION` in `middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py`; its smoke is a CPU mini run (`up cpu mini`). |
+| Dependency pin or model revision | Rebuild the affected image, regenerate the matching lock from the verified image, run `py scripts\verify_dependencies.py` (network; audits the lock against OSV), and repeat both CPU and GPU smoke coverage where applicable. The `mini` model pins are `MINI_DENSE_REVISION` and `MINI_RERANKER_REVISION` in `middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py`; its smoke is a CPU mini run (`up cpu mini`). |
 
 Do not call the live embedder or Playwright suite an offline test. Live checks need
 an explicit running stack, real credentials, and (for Playwright) disposable
@@ -565,8 +565,8 @@ pass.
   `requirements/locks/*.txt` from the rebuilt, verified image
   (`python -m pip freeze --all`) and committing both files together. Updating a
   model means bumping its pinned revision in `model_revisions.py` and repeating
-  the CPU **and** GPU smoke tests. The `mini` model is pinned by
-  `MINI_DENSE_REVISION` in
+  the CPU **and** GPU smoke tests. The `mini` models are pinned by
+  `MINI_DENSE_REVISION` and `MINI_RERANKER_REVISION` in
   `middleware-qdrant-manager/qdrant_middleware/inprocess/profile.py` instead,
   and its smoke is a CPU mini run (`up cpu mini`).
 - **`EXPOSE_SMART_EMBEDDER_PORT=false` is the correct deployment posture.** The

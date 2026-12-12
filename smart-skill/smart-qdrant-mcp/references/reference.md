@@ -4,7 +4,7 @@
 
 - Monitoring — `qdrant_check_health`
 - Search — `qdrant_search`; inference admission, rerank capacity and
-  mini-profile refusals
+  CPU reranking
 - Collections — `list`, `get`, `verify`, `create`, `update_schema_toggles`,
   `delete`
 - Payload indexes — `list_payload_keys`, `list_payload_indexes`,
@@ -52,7 +52,7 @@ it.
 
 | Param | Default | Use it well |
 |---|---|---|
-| `response_format` | `markdown` | Use `json` to read `embedder_profile` (`basic`/`advanced`/`mini`) and `embedder_models` — the only MCP way to learn which profile is live, hence what the sparse retriever is (BGE-M3 lexical, MILCO learned-sparse, or BM25 computed by Qdrant under `mini`) and which cross-encoder reranks (none under `mini`: `reranker` is null). Under `mini` the result also carries `rerank_available: false` and `embedder_detail` — why the in-process embedder is not ready (`loading`, a load error such as `model not prepared: run the middleware-init-mini container`, or a Qdrant older than 1.19.0); null once ready. |
+| `response_format` | `markdown` | Use `json` to read `embedder_profile` (`basic`/`advanced`/`mini`) and `embedder_models` — the only MCP way to learn which profile is live, hence what the sparse retriever is (BGE-M3 lexical, MILCO learned-sparse, or BM25 computed by Qdrant under `mini`) and which cross-encoder reranks. Under `mini` the result also carries `rerank_available: true` and `embedder_detail` — why the in-process embedder is not ready (`loading`, a load error such as `model not prepared: run the middleware-init-mini container`, or a Qdrant older than 1.19.0); null once ready. |
 
 Aggregates `/livez`, `/readyz`, `/health`, `/stats`. Never raises for an
 unhealthy stack — it reports `ready: false`. First call whenever anything
@@ -79,7 +79,7 @@ default for this call only.
 | `fusion` | `rrf` | `rrf`: rank-based, immune to score-scale differences — the robust default. `dbsf`: normalizes each retriever's raw scores (3-sigma) so magnitude counts; better only when both retrievers are well-calibrated, and one outlier score can skew a query — if DBSF rankings look unstable, raise `candidate_limit`. Choose between them on a golden query set, not by taste. |
 | `rrf_k` | Qdrant's own default (2) | Only valid with `fusion="rrf"`. Smoothing constant: small k sharpens the top-rank advantage, large k (canonical paper value 60, typical range 40–80) flattens it. Change it only with evaluation evidence. |
 | `rrf_weights` | equal | Only valid with `fusion="rrf"`. Exactly two non-negative floats, **positional: `[dense, sparse]`**. Upweight sparse (e.g. `[1.0, 1.5]`) for identifier/keyword-heavy corpora, dense for natural-language QA. |
-| `rerank` | `true` (`false` under `mini`) | The cross-encoder reads query + document together in one pass — the single biggest precision lever. Keep on for quality; set `false` for cheap broad sweeps. The `mini` profile has no reranker: omit it there — `true` is refused with 422, shown as `Error: invalid request (rerank_unavailable) — …`. |
+| `rerank` | `true` | The cross-encoder reads query + document together in one pass — the single biggest precision lever. Keep on for quality; set `false` for cheap broad sweeps. |
 | `rerank_top_k` | 20 (max 200) | Cost/precision knob: only this many fused hits pay the reranker's per-candidate forward pass. Must be `≤ candidate_limit` (else 422, shown as `Error: invalid request — …`). 10 for precision-first, larger for recall. |
 | `rerank_normalize` | `true` | Keep on: reranker scores come back on a comparable 0–1 scale. |
 | `filters` | none | Pre-filters **both** retrievers before fusion — hits only compete inside the filtered subset. Every key you filter on must be indexed first (`qdrant_create_payload_index`): every collection runs Qdrant strict mode, which refuses an unindexed key — or a value type the key's index cannot take — with `'<key>' has no payload index that can serve this filter`. The same holds for every other `filters`-taking tool, writes included. Grammar: `docs://reference/filters`. |
@@ -115,9 +115,11 @@ means accepted work holds capacity: wait for it to drain or reduce concurrency.
 These estimates are not physical RAM/VRAM limits. Neither applies under the
 `mini` profile, which has no Smart Embedder.
 
-`rerank_unavailable` (422) is the `mini` profile refusing `rerank=true`: it
-has no reranker. Repeat the call without `rerank`; `rerank_top_k` and
-`rerank_normalize` change nothing there.
+Under `mini` the CPU reranker reads up to 384 tokens per query and passage
+pair. Reduce `rerank_top_k` when latency matters. The mini init container
+tunes threads and inference batches separately for both models. See
+`docs://reference/middleware-api` for the cache and resource limits.
+`rerank_available` describes capability. Check `ready` before sending work.
 
 `rerank_capacity_exceeded` (413) means a query/passage pair did not fit the
 reranker's GPU memory. It is
@@ -364,11 +366,10 @@ inline: more is refused with 413 before anything is embedded, and this server
 reports it as `Error: request body too large.` — split the source across
 calls sharing one `source_id`.
 
-Under the CPU-only `mini` profile embedding is much slower (indicative, not a
-guarantee: about 0.3 chunks/s for ~500-token chunks on a 4-thread laptop), so
-a call carrying more than about 20 chunks can outlast `MCP_HTTP_TIMEOUT`
-(120 s). Send smaller calls there, and after a timeout check with
-`qdrant_count_points` before re-sending.
+Under `mini` CPU throughput depends on text length, available resources and
+calibration. Start with small calls and measure against `MCP_HTTP_TIMEOUT`
+(120 s by default). After a timeout check `qdrant_count_points` before
+re-sending.
 
 ### `qdrant_ingest_file`
 

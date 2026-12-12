@@ -50,7 +50,7 @@ after retrieval.
     reranking. **ColBERT is not loaded in this profile.**
 - The only component in this stack that runs a model, except under the
   stack's third, CPU-only `mini` profile, which runs without this service:
-  the middleware embeds in-process there, with no reranker — see
+  the middleware embeds and reranks in-process there — see
   [its README](../middleware-qdrant-manager/README.md#under-the-mini-profile).
 
 **What it is not:**

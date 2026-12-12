@@ -21,15 +21,15 @@ from qdrant_middleware.clients.embedder import EmbedderClient
 from qdrant_middleware.clients.embedder_factory import create_embedder
 from qdrant_middleware.core import lifespan as lifecycle
 from qdrant_middleware.core.config import Settings
-from qdrant_middleware.inprocess.bootstrap import marker_path
 from qdrant_middleware.inprocess.client import InProcessEmbedder
 from qdrant_middleware.inprocess.profile import (
     BM25_MODEL,
     MINI_DENSE_DIMENSION,
     MINI_DENSE_MODEL,
-    MINI_DENSE_REVISION,
+    MINI_RERANKER_MODEL,
 )
 from qdrant_middleware.main import create_app
+from test_inprocess_embedder import _mark_prepared
 
 SETTINGS_KWARGS = {
     "QDRANT_API_HOST": "127.0.0.1",
@@ -75,16 +75,16 @@ class FakeQdrant:
 
 def _prepared_dir(tmp_path: Path) -> Path:
     """Return a model directory carrying the pinned completion marker."""
-    marker = marker_path(tmp_path)
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(MINI_DENSE_REVISION, encoding="utf-8")
+    _mark_prepared(tmp_path)
     return tmp_path
 
 
 def _embedder(settings: Settings, factory=None) -> InProcessEmbedder:
     """Return an embedder whose model loads through ``factory``."""
     return InProcessEmbedder(
-        settings, model_factory=factory or (lambda *_: FakeModel())
+        settings,
+        model_factory=factory or (lambda *_: FakeModel()),
+        reranker_factory=lambda *_: lambda q, p: [0.0] * len(p),
     )
 
 
@@ -157,7 +157,7 @@ async def test_readyz_is_503_while_the_model_loads(monkeypatch, tmp_path):
     assert body["status"] == "not_ready"
     assert body["embedder"] == "unreachable"
     assert body["embedder_detail"] == "loading"
-    assert body["rerank_available"] is False
+    assert body["rerank_available"] is True
 
 
 async def test_readyz_is_200_when_the_model_is_ready_and_qdrant_supports_bm25(
@@ -171,12 +171,12 @@ async def test_readyz_is_200_when_the_model_is_ready_and_qdrant_supports_bm25(
     assert body["embedder"] == "reachable"
     assert body["embedder_profile"] == "mini"
     assert body["embedder_detail"] is None
-    assert body["rerank_available"] is False
+    assert body["rerank_available"] is True
     assert body["embedder_models"] == {
         "dense": MINI_DENSE_MODEL,
         "sparse": BM25_MODEL,
         "colbert": None,
-        "reranker": None,
+        "reranker": MINI_RERANKER_MODEL,
     }
 
 
@@ -360,6 +360,7 @@ def test_standard_app_starts_without_fastembed_or_huggingface_hub():
         """
 import sys
 sys.modules["fastembed"] = None
+sys.modules["onnxruntime"] = None
 sys.modules["huggingface_hub"] = None
 from fastapi.testclient import TestClient
 from qdrant_middleware.clients.embedder import EmbedderClient

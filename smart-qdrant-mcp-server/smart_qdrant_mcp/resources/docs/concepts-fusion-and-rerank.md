@@ -54,16 +54,13 @@ vector to a document vector independently. The cross-encoder reranker
 in one forward pass, letting it catch interactions between query and
 document text that no independent vector comparison can — which is why it
 is typically more accurate. It is also far slower per candidate, since every
-scored document needs its own forward pass; `rerank_top_k` bounds that cost
+query and passage pair needs a score. `rerank_top_k` bounds that cost
 by capping how many fused hits are handed to the reranker at all.
 `rerank_normalize` rescales reranker scores to 0–1 before final sorting.
 
-The CPU-only `mini` profile has no reranker. There a search returns the
-fused order as is, `rerank` defaults to false, and an explicit
-`rerank=true` is refused with 422 `rerank_unavailable` rather than silently
-ignored; `rerank_top_k` and `rerank_normalize` change nothing. Precision
-then rests on fusion alone, so `candidate_limit` and `rrf_weights` are the
-levers left. `qdrant_check_health` reports `rerank_available: false` there.
+Under `mini` the middleware scores batches of pairs with
+`Horizon-Labs/multilingual-reranker-small` on CPU. Lower `rerank_top_k`
+to reduce latency or use `rerank=false` to return the fused order.
 
 `score_threshold` is applied to the **fused** score, before reranking runs —
 a candidate that does not clear the fused threshold is dropped before the

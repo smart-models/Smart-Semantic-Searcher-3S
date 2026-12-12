@@ -5,9 +5,8 @@ the dense vector comes from a FastEmbed ONNX model running inside the
 middleware process, and the sparse side is handed to Qdrant as a BM25
 ``Document`` that Qdrant tokenizes itself.
 
-``fastembed`` and ``tokenizers`` are imported only inside the model factory, which
-runs in the mini profile alone: the standard image does not ship them, and the
-app factory imports this module in every profile.
+FastEmbed, tokenizers and ONNX Runtime load only inside the mini factories.
+The standard image imports this module without these dependencies.
 """
 
 import asyncio
@@ -25,12 +24,12 @@ from qdrant_client.models import Document
 from qdrant_middleware import __version__
 from qdrant_middleware.clients.embedder import EmbeddingResult, RerankResult
 from qdrant_middleware.core.config import Settings
+from qdrant_middleware.inprocess.autotune import resolve_tuning
 from qdrant_middleware.inprocess.bootstrap import model_path, read_marker
 from qdrant_middleware.inprocess.contract import build_mini_contract
 from qdrant_middleware.inprocess.profile import (
     BM25_MODEL,
     BM25_OPTIONS,
-    MINI_BATCH_SIZE,
     MINI_DENSE_DIMENSION,
     MINI_DENSE_FILES,
     MINI_DENSE_MODEL,
@@ -41,13 +40,17 @@ from qdrant_middleware.inprocess.profile import (
     MINI_MAX_TOKENS,
     MINI_PAD_TOKEN,
     MINI_QUERY_PROMPT,
+    MINI_RERANKER_DIR,
+    MINI_RERANKER_MAX_TOKENS,
+    MINI_RERANKER_MODEL,
+    MINI_RERANKER_ONNX_FILE,
+    MINI_RERANKER_REVISION,
 )
 from qdrant_middleware.schemas.embedding_contract import EmbedderContractInfo
 
 logger = logging.getLogger(__name__)
 
 NOT_PREPARED_MESSAGE = "model not prepared: run the middleware-init-mini container"
-RERANK_UNAVAILABLE_MESSAGE = "Reranking is not available in the mini profile."
 
 
 class DenseModel(Protocol):
@@ -58,6 +61,7 @@ class DenseModel(Protocol):
         ...
 
 
+Reranker = Callable[[str, list[str]], list[float]]
 ModelFactory = Callable[[Path, int], DenseModel]
 _Result = TypeVar("_Result")
 
@@ -157,6 +161,41 @@ def _default_model_factory(path: Path, threads: int) -> DenseModel:
     )
 
 
+def _load_reranker(path: Path, threads: int) -> Reranker:
+    """Load the local CPU cross-encoder and return its raw pair scorer."""
+    import onnxruntime as ort
+    from tokenizers import Tokenizer
+
+    tokenizer = Tokenizer.from_file(str(path / "tokenizer.json"))
+    # The shipped only_second strategy fails when the query alone fills the pair.
+    tokenizer.enable_truncation(
+        max_length=MINI_RERANKER_MAX_TOKENS, strategy="longest_first"
+    )
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = threads
+    session = ort.InferenceSession(
+        str(path / MINI_RERANKER_ONNX_FILE),
+        sess_options=options,
+        providers=["CPUExecutionProvider"],
+    )
+
+    def score(query: str, passages: list[str]) -> list[float]:
+        """Return one logit per pair in input order."""
+        pairs = tokenizer.encode_batch([(query, p) for p in passages])
+        [logits] = session.run(
+            ["logits"],
+            {
+                "input_ids": [p.ids for p in pairs],
+                "attention_mask": [p.attention_mask for p in pairs],
+            },
+        )
+        if logits.shape != (len(passages), 1):
+            raise HTTPException(502, "invalid rerank output shape")
+        return logits[:, 0].tolist()
+
+    return score
+
+
 class _InferenceGate:
     """Let one model call run at a time, with waiting searches served first.
 
@@ -235,10 +274,14 @@ def _as_float_list(vector: Sequence[float]) -> list[float]:
 
 
 class InProcessEmbedder:
-    """Embed text inside the middleware process with FastEmbed and BM25."""
+    """Embed and rerank text inside the middleware process."""
 
     def __init__(
-        self, settings: Settings, *, model_factory: ModelFactory | None = None
+        self,
+        settings: Settings,
+        *,
+        model_factory: ModelFactory | None = None,
+        reranker_factory: Callable[[Path, int], Reranker] | None = None,
     ) -> None:
         """Create the embedder without loading anything.
 
@@ -247,23 +290,23 @@ class InProcessEmbedder:
                 come from ``inprocess_model_dir`` and ``inprocess_embed_threads``.
             model_factory: Replacement for the FastEmbed loader, called as
                 ``factory(model_path, threads)`` in a worker thread.
+            reranker_factory: Replacement for the local ONNX pair scorer loader.
         """
         self._model_dir = settings.inprocess_model_dir
-        self._threads = settings.inprocess_embed_threads
+        self._tuning = resolve_tuning(self._model_dir, settings.inprocess_embed_threads)
         self._factory: ModelFactory = model_factory or _default_model_factory
-        self._model: DenseModel | None = None
+        self._reranker_factory = reranker_factory or _load_reranker
+        self._models: tuple[DenseModel, Reranker] | None = None
         self._load_error: str | None = None
         self._load_task: asyncio.Task[None] | None = None
         self._closed = False
-        # Taken per block of ``MINI_BATCH_SIZE`` texts: a search waits for the
-        # block already running and for the searches queued before it.
         self._gate = _InferenceGate()
         self._contract = build_mini_contract()
 
     @property
     def ready(self) -> bool:
-        """Whether the model is loaded and ``embed`` can serve requests."""
-        return self._model is not None
+        """Whether both models are loaded."""
+        return self._models is not None
 
     @property
     def load_error(self) -> str | None:
@@ -280,24 +323,52 @@ class InProcessEmbedder:
         self._load_task = asyncio.get_running_loop().create_task(self._load())
 
     async def _load(self) -> None:
-        """Check the marker, then build the model in a worker thread."""
+        """Publish both models together after checking both revision markers."""
         try:
-            if read_marker(self._model_dir) != MINI_DENSE_REVISION:
+            reranker_dir = self._model_dir / MINI_RERANKER_DIR
+            if (
+                read_marker(self._model_dir) != MINI_DENSE_REVISION
+                or read_marker(reranker_dir, MINI_RERANKER_REVISION)
+                != MINI_RERANKER_REVISION
+            ):
                 logger.warning(NOT_PREPARED_MESSAGE)
                 self._load_error = NOT_PREPARED_MESSAGE
                 return
             model = await anyio.to_thread.run_sync(
                 self._factory,
                 model_path(self._model_dir),
-                self._threads,
+                self._tuning.dense_threads,
+                abandon_on_cancel=True,
+            )
+            reranker = await anyio.to_thread.run_sync(
+                self._reranker_factory,
+                model_path(reranker_dir, MINI_RERANKER_REVISION),
+                self._tuning.rerank_threads,
                 abandon_on_cancel=True,
             )
         except Exception as exc:
-            logger.exception("Loading the mini embedding model failed")
+            logger.exception("Loading the mini models failed")
             self._load_error = f"failed to load the mini model: {exc}"
             return
         if not self._closed:
-            self._model = model
+            self._models = model, reranker
+
+    def _require_models(self) -> tuple[DenseModel, Reranker]:
+        """Report the same loading and failure states for both operations."""
+        if self._models is None:
+            if self._load_error is not None:
+                raise HTTPException(
+                    503,
+                    {"code": "embedder_unavailable", "message": self._load_error},
+                )
+            raise HTTPException(
+                503,
+                {
+                    "code": "embedder_loading",
+                    "message": "The embedding model is still loading.",
+                },
+            )
+        return self._models
 
     async def embed(
         self, texts: list[str], *, input_type: str = "document"
@@ -318,26 +389,14 @@ class InProcessEmbedder:
         """
         if not texts:
             return []
-        model = self._model
-        if model is None:
-            if self._load_error is not None:
-                raise HTTPException(
-                    503,
-                    {"code": "embedder_unavailable", "message": self._load_error},
-                )
-            raise HTTPException(
-                503,
-                {
-                    "code": "embedder_loading",
-                    "message": "The embedding model is still loading.",
-                },
-            )
+        model, _ = self._require_models()
         is_query = input_type == "query"
         prompt = MINI_QUERY_PROMPT if is_query else ""
         dense_inputs = [prompt + text for text in texts]
         vectors: list[list[float]] = []
-        for start in range(0, len(dense_inputs), MINI_BATCH_SIZE):
-            block = dense_inputs[start : start + MINI_BATCH_SIZE]
+        batch = self._tuning.dense_batch
+        for start in range(0, len(dense_inputs), batch):
+            block = dense_inputs[start : start + batch]
             vectors.extend(
                 await self._gate.run(self._embed_block, model, block, priority=is_query)
             )
@@ -359,7 +418,7 @@ class InProcessEmbedder:
         """Run the model on one block in a worker thread and validate it."""
         vectors = [
             _as_float_list(vector)
-            for vector in model.embed(block, batch_size=MINI_BATCH_SIZE)
+            for vector in model.embed(block, batch_size=len(block))
         ]
         if len(vectors) != len(block) or any(
             len(vector) != MINI_DENSE_DIMENSION for vector in vectors
@@ -374,22 +433,35 @@ class InProcessEmbedder:
     async def rerank(
         self, query: str, passages: list[str], normalize: bool = False
     ) -> list[RerankResult]:
-        """Refuse: the mini profile has no reranker.
-
-        Raises:
-            HTTPException: Always, with 422 and code ``rerank_unavailable``.
-        """
-        raise HTTPException(
-            422,
-            {"code": "rerank_unavailable", "message": RERANK_UNAVAILABLE_MESSAGE},
-        )
+        """Rank passages by descending relevance, retaining their input indices."""
+        if not passages:
+            return []
+        _, score_pairs = self._require_models()
+        batch = self._tuning.rerank_batch
+        scores = []
+        for start in range(0, len(passages), batch):
+            block = passages[start : start + batch]
+            values = await self._gate.run(score_pairs, query, block, priority=True)
+            if len(values) != len(block):
+                raise HTTPException(502, "invalid rerank count")
+            scores.extend(values)
+        results = []
+        for index, score in enumerate(scores):
+            if not math.isfinite(score):
+                raise HTTPException(502, "invalid rerank score")
+            if normalize:
+                # A non-positive exponent avoids overflow on large logits.
+                exp = math.exp(-abs(score))
+                score = (1 if score >= 0 else exp) / (1 + exp)
+            results.append(RerankResult(index, score))
+        return sorted(results, key=lambda item: item.score, reverse=True)
 
     async def get_embedding_contract(self) -> EmbedderContractInfo:
-        """Return the fixed contract of the mini profile, without a reranker."""
+        """Return the mini embedding contract and separate reranker ID."""
         return EmbedderContractInfo(
             contract=self._contract,
             server_version=f"middleware-inprocess/{__version__}",
-            reranker=None,
+            reranker=MINI_RERANKER_MODEL,
         )
 
     async def close(self) -> None:
@@ -406,4 +478,4 @@ class InProcessEmbedder:
                 await task
             except asyncio.CancelledError:
                 pass
-        self._model = None
+        self._models = None

@@ -16,7 +16,7 @@ from qdrant_middleware import __version__
 from qdrant_middleware.core.config import Settings
 from qdrant_middleware.inprocess import client as client_module
 from qdrant_middleware.inprocess.bootstrap import marker_path, model_path
-from qdrant_middleware.inprocess.client import InProcessEmbedder
+from qdrant_middleware.inprocess.client import InProcessEmbedder, _load_reranker
 from qdrant_middleware.inprocess.contract import build_mini_contract
 from qdrant_middleware.inprocess.profile import (
     BM25_MODEL,
@@ -27,6 +27,9 @@ from qdrant_middleware.inprocess.profile import (
     MINI_DENSE_REVISION,
     MINI_MAX_TOKENS,
     MINI_QUERY_PROMPT,
+    MINI_RERANKER_DIR,
+    MINI_RERANKER_MODEL,
+    MINI_RERANKER_REVISION,
 )
 
 NOT_PREPARED = "model not prepared: run the middleware-init-mini container"
@@ -86,6 +89,25 @@ def _mark_prepared(model_dir: Path, revision: str = MINI_DENSE_REVISION) -> None
     marker = marker_path(model_dir)
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text(revision, encoding="utf-8")
+    marker = marker_path(model_dir / MINI_RERANKER_DIR, MINI_RERANKER_REVISION)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(MINI_RERANKER_REVISION, encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
+def fake_reranker(monkeypatch):
+    """Keep these tests independent of ONNX Runtime and model downloads."""
+
+    def load(path, threads):
+        assert path.parts[-3:] == (
+            MINI_RERANKER_DIR,
+            "revisions",
+            MINI_RERANKER_REVISION,
+        )
+        assert threads == 3
+        return lambda query, passages: list(map(float, passages))
+
+    monkeypatch.setattr(client_module, "_load_reranker", load)
 
 
 async def _wait_ready(embedder: InProcessEmbedder, timeout: float = 5.0) -> None:
@@ -465,22 +487,129 @@ async def test_gate_passes_on_a_grant_whose_waiter_was_cancelled():
     await asyncio.wait_for(after, timeout=1)
 
 
-async def test_rerank_is_refused_with_rerank_unavailable(tmp_path):
-    embedder = InProcessEmbedder(
-        _settings(tmp_path), model_factory=lambda p, t: FakeModel()
+def test_onnx_reranker_uses_local_cpu_and_tokenizes_pairs(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    ort = Mock()
+    tokenizer = Mock()
+    monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+    monkeypatch.setitem(
+        sys.modules, "tokenizers", types.SimpleNamespace(Tokenizer=tokenizer)
     )
+    tok = tokenizer.from_file.return_value
+    tok.encode_batch.return_value = [
+        types.SimpleNamespace(ids=[1, 2], attention_mask=[1, 1])
+    ]
+    session = ort.InferenceSession.return_value
+    logits = Mock(shape=(1, 1))
+    logits.__getitem__ = Mock()
+    logits.__getitem__.return_value.tolist.return_value = [2.5]
+    session.run.return_value = [logits]
 
-    with pytest.raises(HTTPException) as info:
-        await embedder.rerank("q", ["a", "b"], normalize=True)
+    score = _load_reranker(tmp_path, 3)
+    tokenizer.from_file.assert_called_once_with(str(tmp_path / "tokenizer.json"))
+    tok.enable_truncation.assert_called_once_with(
+        max_length=384, strategy="longest_first"
+    )
+    options = ort.SessionOptions.return_value
+    assert options.intra_op_num_threads == 3
+    ort.InferenceSession.assert_called_once_with(
+        str(tmp_path / "onnx/model_quantized.onnx"),
+        sess_options=options,
+        providers=["CPUExecutionProvider"],
+    )
+    assert score("question", ["answer"]) == [2.5]
+    tok.encode_batch.assert_called_once_with([("question", "answer")])
+    session.run.assert_called_once_with(
+        ["logits"], {"input_ids": [[1, 2]], "attention_mask": [[1, 1]]}
+    )
+    logits.shape = (1, 2)
+    with pytest.raises(HTTPException) as error:
+        score("question", ["answer"])
+    assert error.value.status_code == 502
 
-    assert info.value.status_code == 422
-    assert info.value.detail == {
-        "code": "rerank_unavailable",
-        "message": "Reranking is not available in the mini profile.",
-    }
+
+async def test_rerank_sorts_stably_and_normalizes_only_when_requested(tmp_path):
+    embedder = await _ready_embedder(tmp_path, FakeModel())
+    passages = ["-1000", "0", "1000", "0"]
+    raw = await embedder.rerank("q", passages)
+    assert [(r.index, r.score) for r in raw] == [(2, 1000), (1, 0), (3, 0), (0, -1000)]
+    normalized = await embedder.rerank("q", passages, normalize=True)
+    assert [r.score for r in normalized] == [1, 0.5, 0.5, 0]
+    for bad in ("nan", "inf", "-inf"):
+        with pytest.raises(HTTPException) as error:
+            await embedder.rerank("q", [bad], normalize=True)
+        assert error.value.status_code == 502
+    await embedder.close()
 
 
-async def test_contract_info_reports_no_reranker(tmp_path):
+async def test_tuned_factories_and_batches_keep_global_order(tmp_path, monkeypatch):
+    from qdrant_middleware.inprocess.autotune import Tuning
+
+    _mark_prepared(tmp_path)
+    monkeypatch.setattr(client_module, "resolve_tuning", lambda *_: Tuning(3, 2, 2, 2))
+    model = FakeModel()
+    pairs = []
+
+    def load_dense(path, threads):
+        assert threads == 3
+        return model
+
+    def load_reranker(path, threads):
+        assert threads == 2
+
+        def score(query, block):
+            pairs.append(block)
+            return list(map(float, block))
+
+        return score
+
+    embedder = InProcessEmbedder(
+        _settings(tmp_path), model_factory=load_dense, reranker_factory=load_reranker
+    )
+    embedder.start_loading()
+    await _wait_ready(embedder)
+    texts = ["1", "3", "2"]
+    await embedder.embed(texts)
+    results = await embedder.rerank("q", texts)
+    assert model.calls == pairs == [["1", "3"], ["2"]]
+    assert [r.index for r in results] == [1, 2, 0]
+    await embedder.close()
+
+
+async def test_rerank_uses_the_embedding_gate(tmp_path):
+    model = FakeModel()
+    model.gate_first_call = True
+    embedder = await _ready_embedder(tmp_path, model)
+    ingest = asyncio.create_task(embedder.embed(["doc"]))
+    assert await asyncio.to_thread(model.first_call_started.wait, 2)
+    ranking = asyncio.create_task(embedder.rerank("q", ["1"]))
+    await asyncio.sleep(0)
+    assert len(embedder._gate._queries) == 1
+    model.release_first_call.set()
+    await asyncio.gather(ingest, ranking)
+    await embedder.close()
+
+
+async def test_missing_reranker_marker_blocks_both_models(tmp_path):
+    _mark_prepared(tmp_path)
+    marker_path(tmp_path / MINI_RERANKER_DIR, MINI_RERANKER_REVISION).unlink()
+    embedder = InProcessEmbedder(
+        _settings(tmp_path), model_factory=lambda *_: FakeModel()
+    )
+    assert await embedder.rerank("q", []) == []
+    with pytest.raises(HTTPException) as error:
+        await embedder.rerank("q", ["1"])
+    assert error.value.detail["code"] == "embedder_loading"
+    embedder.start_loading()
+    await _wait_ready(embedder)
+    assert not embedder.ready and embedder.load_error == NOT_PREPARED
+    with pytest.raises(HTTPException) as error:
+        await embedder.rerank("q", ["1"])
+    assert error.value.detail["code"] == "embedder_unavailable"
+
+
+async def test_contract_info_reports_reranker(tmp_path):
     embedder = InProcessEmbedder(
         _settings(tmp_path), model_factory=lambda p, t: FakeModel()
     )
@@ -489,7 +618,7 @@ async def test_contract_info_reports_no_reranker(tmp_path):
 
     assert info.contract == build_mini_contract()
     assert info.server_version == f"middleware-inprocess/{__version__}"
-    assert info.reranker is None
+    assert info.reranker == MINI_RERANKER_MODEL
 
 
 async def test_wrong_dimension_is_rejected(tmp_path):

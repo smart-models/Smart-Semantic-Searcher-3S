@@ -2,7 +2,7 @@
 
 These are module constants, not ``Settings`` fields: pydantic-settings would
 let the environment override any field, and none of these values may be
-operator-tunable because they define the stored vector space.
+operator-tunable within a profile.
 """
 
 from types import MappingProxyType
@@ -37,6 +37,13 @@ MINI_QUERY_PROMPT = (
 )
 MINI_MAX_TOKENS = 1024
 MINI_BATCH_SIZE = 1
+
+MINI_RERANKER_MODEL = "Horizon-Labs/multilingual-reranker-small"
+MINI_RERANKER_REVISION = "71cee4be46041e0d204350b57189e5903fe735e1"
+MINI_RERANKER_ONNX_FILE = "onnx/model_quantized.onnx"
+MINI_RERANKER_FILES = (MINI_RERANKER_ONNX_FILE, "tokenizer.json", "LICENSE", "NOTICE")
+MINI_RERANKER_MAX_TOKENS = 384
+MINI_RERANKER_DIR = "reranker"
 
 BM25_MODEL = "qdrant/bm25"
 # Applied by Qdrant to the sparse vector's ``Document`` input. Nested values

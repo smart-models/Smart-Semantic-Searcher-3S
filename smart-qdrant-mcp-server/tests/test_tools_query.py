@@ -248,25 +248,6 @@ async def test_upstream_validation_error_is_actionable(call, routes):
     assert "limit" in out
 
 
-async def test_mini_profile_rerank_refusal_keeps_its_code(call, routes):
-    # The mini profile has no reranker: the middleware refuses rerank=true with
-    # a coded 422 the agent must see, so it retries without rerank.
-    detail = {
-        "code": "rerank_unavailable",
-        "message": (
-            "Reranking is not available in the mini profile. "
-            "Omit rerank or set it to false."
-        ),
-    }
-    routes.add("POST", "/query/search", status=422, body={"detail": detail})
-    out = await call("qdrant_search", query="x", rerank=True)
-    assert out.is_error is True
-    assert out.startswith("Error: invalid request")
-    assert "rerank_unavailable" in out
-    assert "mini profile" in out
-    assert "qdrant_check_health" not in out
-
-
 async def test_blank_query_is_rejected_before_any_http_call(call, routes):
     out = await call("qdrant_search", query="   ")
     assert routes.calls == []

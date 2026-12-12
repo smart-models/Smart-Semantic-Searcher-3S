@@ -33,7 +33,7 @@ DOC_RESOURCES: dict[str, tuple[str, str, str]] = {
         "Fusion and reranking",
         "Explains how dense and sparse rankings are fused into one via RRF "
         "(the default) or DBSF, what candidate_limit trades off, and what "
-        "the cross-encoder reranker, absent under the mini profile, adds for "
+        "the cross-encoder reranker adds for "
         "its extra cost.",
     ),
     "docs://concepts/qdrant-data-model": (
@@ -143,8 +143,8 @@ APP_RESOURCES: dict[str, tuple[str, str, str]] = {
         "Guide: the embedding models",
         "The app's own end-user guide to the three model profiles: which "
         "model fills the dense, sparse and reranking roles under basic "
-        "(BGE), advanced (Qwen + MILCO) and mini (Harrier ONNX + Qdrant BM25, "
-        "no reranker), their Hugging Face sources and licenses, why ColBERT "
+        "(BGE), advanced (Qwen + MILCO) and mini (Harrier + Qdrant BM25 + "
+        "Horizon), their Hugging Face sources and licenses, why ColBERT "
         "is produced but never stored, and what the embedding contract means "
         "for a collection.",
     ),
