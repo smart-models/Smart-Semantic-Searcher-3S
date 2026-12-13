@@ -30,3 +30,38 @@ GHSA-j8f7-rjxc-mr56 2027-01-31
 GHSA-m462-7rxw-wvpg 2027-01-31
 GHSA-rfpc-qcw5-3pc4 2027-01-31
 GHSA-v4x8-3wr5-3wq8 2027-01-31
+
+# filelock 3.32.0, second batch (issue #9, reviewed 2026-12-13): fixed in 4.2.12
+# or 4.3.0, both requiring Python >= 3.11, so the Python 3.10 GPU image still
+# cannot take them. The images use only FileLock, UnixFileLock, SoftFileLock and
+# BaseFileLock; the advisories concern the async, strict and read/write lock
+# classes, Windows, or need a second local account or a foreign /proc mount,
+# none of which these single-user Linux containers have. Revisit with the batch
+# above.
+GHSA-22wc-j8c9-7gxg 2027-01-31
+GHSA-386w-3w6q-9c53 2027-01-31
+GHSA-57mc-wxv7-332q 2027-01-31
+GHSA-5qxg-3g64-7g62 2027-01-31
+GHSA-6hxh-7x44-pwfg 2027-01-31
+GHSA-6w8w-m5rc-xhvp 2027-01-31
+GHSA-7mx6-8qvh-pvc4 2027-01-31
+GHSA-8f2v-28m2-26xx 2027-01-31
+GHSA-8gxc-gmm5-cjc4 2027-01-31
+GHSA-c7vg-7rqj-fjhq 2027-01-31
+GHSA-cx2x-xp53-fq3w 2027-01-31
+GHSA-f37p-fqrx-f498 2027-01-31
+GHSA-f65c-c2qh-wf3m 2027-01-31
+GHSA-fff3-xpx8-wvvv 2027-01-31
+GHSA-fmp2-7mgr-gp5h 2027-01-31
+GHSA-gqj6-5294-r46r 2027-01-31
+GHSA-h4mc-mqxc-5vrm 2027-01-31
+GHSA-hjx8-83j4-9x3q 2027-01-31
+GHSA-j77v-qg7h-37qr 2027-01-31
+GHSA-jcqr-c9r9-vgjh 2027-01-31
+GHSA-jw9g-h6rh-jp8v 2027-01-31
+GHSA-q5j8-xrw5-8mhf 2027-01-31
+GHSA-qg3h-xpfc-449f 2027-01-31
+GHSA-qhq2-c99f-cqjv 2027-01-31
+GHSA-v72p-9mx4-gh3c 2027-01-31
+GHSA-vggp-mrgc-7g8j 2027-01-31
+GHSA-x3f4-g3q6-f985 2027-01-31
