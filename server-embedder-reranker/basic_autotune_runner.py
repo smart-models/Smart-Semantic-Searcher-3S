@@ -269,6 +269,12 @@ class BgeCalibrationBenchmark:
                 "quality_pass": False,
                 "tokens_per_second_samples": [],
             }
+        if candidate.get("torch_compile") and self.remaining_seconds() < 60:
+            return {
+                "timed_out": True,
+                "quality_pass": False,
+                "error": "Insufficient budget for cold CUDA compilation",
+            }
         threads = max(1, int(candidate.get("threads", 1)))
         if self.device == "cpu":
             self.torch.set_num_threads(threads)
@@ -337,6 +343,7 @@ class BgeCalibrationBenchmark:
             if time.monotonic() >= self.deadline:
                 return {
                     "timed_out": True,
+                    "warmup_seconds": warmup_seconds,
                     "quality_pass": False,
                     "tokens_per_second_samples": [],
                 }
@@ -520,6 +527,7 @@ def _calibrate_with_benchmark(
     config: AutotuneConfig,
     benchmark,
     runtimes: tuple[str, ...] = ("torch",),
+    before_compile=None,
 ) -> tuple[dict, list[dict], Optional[str]]:
     hardware = fingerprint["hardware"]
     if hardware["gpus"]:
@@ -529,6 +537,7 @@ def _calibrate_with_benchmark(
             objective=config.objective,
             benchmark=benchmark,
             torch_compile=config.torch_compile,
+            before_compile=before_compile,
         )
     else:
         outcome = tune_cpu(
@@ -617,6 +626,7 @@ def run(args: argparse.Namespace) -> dict:
     started = time.monotonic()
     fallback_reason = None
     results: list[dict] = []
+    before_compile = None
     try:
         if args.simulate:
             benchmark = synthetic_benchmark
@@ -687,11 +697,47 @@ def run(args: argparse.Namespace) -> dict:
                 memory_limit_bytes=fingerprint["hardware"]["memory_limit_bytes"],
                 deadline=started + config.max_seconds,
             )
+            if device == "cuda":
+                import basic_gpu_rerank
+
+                try:
+                    reranker = basic_gpu_rerank.load_model()
+                except Exception as exc:
+                    print(f"BGE GPU reranker unavailable: {exc}", file=sys.stderr)
+                    reranker = None
+
+                def before_compile(selected, results):
+                    if reranker is not None and benchmark.remaining_seconds() > 0:
+                        try:
+                            policy = basic_gpu_rerank.calibrate(
+                                reranker, config, benchmark.deadline, results
+                            )
+                            if policy:
+                                selected["rerank_batch_policy"] = policy
+                        except Exception as exc:
+                            print(
+                                f"BGE GPU calibration skipped: {exc}", file=sys.stderr
+                            )
+                    # Preserve verified eager settings if cold compilation times out.
+                    if config.torch_compile == "auto":
+                        save_profile_locked(
+                            Path(config.profile_path),
+                            make_profile(
+                                fingerprint=fingerprint,
+                                config=config,
+                                selected=selected,
+                                results=results,
+                                fallback_reason=None,
+                                duration_seconds=time.monotonic() - started,
+                            ),
+                        )
+
         selected, results, fallback_reason = _calibrate_with_benchmark(
             fingerprint,
             config,
             benchmark,
             runtimes=runtimes if not args.simulate else ("torch",),
+            before_compile=before_compile,
         )
     except Exception as exc:
         selected = safe_defaults(fingerprint)

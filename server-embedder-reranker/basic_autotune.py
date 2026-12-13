@@ -48,6 +48,7 @@ AUTOTUNE_ARTIFACT_FILES = (
     "basic_autotune_runner.py",
     "basic_autotune_tokens.py",
     "basic_cpu_rerank.py",
+    "basic_gpu_rerank.py",
     "basic_onnx_backend.py",
     "smart-embedder.py",
     "request_budget.py",
@@ -1284,6 +1285,8 @@ def gpu_batch_candidates(
 ) -> list[int]:
     """Return conservative powers of two for one GPU and token bucket."""
     short_limit = _gpu_short_batch_limit(total_memory_bytes)
+    if mode == "full" and token_length <= 128 and short_limit >= 8:
+        short_limit = min(32, short_limit * 2)
     if token_length > 2048:
         limit = max(1, short_limit // 8)
     elif token_length > 1024:
@@ -1743,6 +1746,7 @@ def tune_gpu(
     precisions: tuple[str, ...] = ("fp16",),
     torch_compile: str = "auto",
     memory_fraction: float = 0.80,
+    before_compile: Optional[Callable[[dict, list], None]] = None,
 ) -> TuningOutcome:
     """Tune precision and a length-aware microbatch policy for one GPU."""
     total_memory = int(gpu.get("total_memory_bytes") or 0)
@@ -1848,6 +1852,16 @@ def tune_gpu(
                 f"no safe full-output GPU candidate at {token_length} tokens"
             )
 
+    selected = {
+        "runtime": "torch",
+        "precision": precision,
+        "torch_compile": False,
+        "torch_compile_reason": "eager-checkpoint",
+        "inference_concurrency": 1,
+        "batch_policy": policy,
+    }
+    if before_compile and not fallback_reasons:
+        before_compile(selected, results)
     compile_policy = normalise_choice(
         torch_compile,
         "auto",
@@ -1883,15 +1897,9 @@ def tune_gpu(
             max_cv=max_cv,
         )
 
+    selected.update(torch_compile=compile_enabled, torch_compile_reason=compile_reason)
     return TuningOutcome(
-        selected={
-            "runtime": "torch",
-            "precision": precision,
-            "torch_compile": compile_enabled,
-            "torch_compile_reason": compile_reason,
-            "inference_concurrency": 1,
-            "batch_policy": policy,
-        },
+        selected=selected,
         results=results,
         fallback_reason="; ".join(fallback_reasons) or None,
     )

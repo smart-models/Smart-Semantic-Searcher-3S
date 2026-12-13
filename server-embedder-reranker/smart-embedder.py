@@ -40,6 +40,7 @@ from basic_autotune import (
     source_artifact_digest,
 )
 import basic_cpu_rerank
+import basic_gpu_rerank
 from basic_onnx_backend import BgeM3OnnxBackend
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
@@ -3636,6 +3637,16 @@ class RerankerWrapper:
             _ = self.model.compute_score(
                 [["warm-up query", "warm-up passage"]], normalize=False
             )
+            if AUTOTUNE_SELECTED.get("rerank_batch_policy"):
+                self.gpu_policy = normalise_batch_policy(
+                    AUTOTUNE_SELECTED["rerank_batch_policy"],
+                    default_batch_size=1,
+                    max_batch_size=32,
+                )
+                if _has_env_override("BGE_RERANK_BATCH_SIZE"):
+                    for item in self.gpu_policy:
+                        item["batch_size"] = BGE_RERANK_BATCH_SIZE
+                self._score_fn = self._score_gpu
         logging.info("Reranker ready.")
 
     def _init_qwen(self) -> None:
@@ -4029,6 +4040,21 @@ class RerankerWrapper:
 
         return prepared_pairs, response_warnings
 
+    def _score_gpu(self, pairs, normalize, deadline=None):
+        if not pairs:
+            return []
+        rows = basic_cpu_rerank.encode(
+            self.model.tokenizer, pairs, BGE_RERANK_MAX_LENGTH
+        )
+        scores = basic_gpu_rerank.score(
+            self.model,
+            rows,
+            self.gpu_policy,
+            deadline,
+            rerank_batch_halvings.inc if RERANK_OOM_FALLBACK_ENABLED else None,
+        )
+        return [basic_cpu_rerank.sigmoid(s) for s in scores] if normalize else scores
+
     def _score_cpu(self, pairs, normalize, deadline=None):
         if not pairs:
             return []
@@ -4392,7 +4418,7 @@ class RequestProcessor:
                     option_groups[options_key].append((req_id, req_data, enqueued_at))
 
                 groups = option_groups.items()
-                if not has_cuda:
+                if not has_cuda or ACTIVE_PROFILE["profile"] == EMBEDDER_PROFILE_BASIC:
                     # Prioritize queries only within this finite scheduling window.
                     groups = sorted(groups, key=lambda group: group[0][-1] != "query")
                 for options_key, group_requests in groups:

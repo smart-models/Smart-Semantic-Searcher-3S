@@ -769,6 +769,25 @@ class HierarchicalTunerTests(unittest.TestCase):
                 )
                 self.assertEqual(candidates[-1], maximum_batch)
 
+    def test_full_gpu_probes_larger_short_batches_and_checkpoints_before_compile(self):
+        checkpoints = []
+
+        def capture(selected, results):
+            self.assertFalse(any(r["stage"] == "torch-compile" for r in results))
+            selected["rerank_batch_policy"] = [{"max_tokens": 8192, "batch_size": 1}]
+            checkpoints.append(selected.copy())
+
+        outcome = autotune.tune_gpu(
+            gpu={"total_memory_bytes": 8 * 1024**3},
+            mode="full",
+            objective="throughput",
+            benchmark=lambda c: self._measurement(1000 * c["batch_size"], 10),
+            before_compile=capture,
+        )
+        self.assertEqual(checkpoints[0]["batch_policy"][0]["batch_size"], 16)
+        self.assertFalse(checkpoints[0]["torch_compile"])
+        self.assertIn("rerank_batch_policy", outcome.selected)
+
     def test_gpu_memory_gate_selects_one_step_below_unsafe_batch(self):
         def benchmark(candidate):
             if candidate["stage"] == "precision":

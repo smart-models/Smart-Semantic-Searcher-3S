@@ -621,7 +621,7 @@ Python, while `BGE_*`, `QWEN_*` and `MILCO_*` keep their names end to end.
 | `BGE_RERANK_MAX_LENGTH` | `8192` | Query+passage limit; BAAI recommends 1024 for practical use |
 | `ADVANCED_CPU_LIMIT` | empty | Launcher ceiling for ADVANCED CPU preparation and serving. Defaults to the smaller of eight and the host logical CPU count. |
 | `BASIC_CPU_LIMIT` | empty | Launcher ceiling for BASIC CPU preparation and serving. Defaults to the smaller of eight and the host logical CPU count. |
-| `BGE_RERANK_BATCH_SIZE` | CPU calibrated, otherwise `min(batch_size, 32)` | Reranker microbatch limit |
+| `BGE_RERANK_BATCH_SIZE` | Calibrated when available, otherwise `min(batch_size, 32)` | Explicit values override the calibrated batch size |
 
 ### ADVANCED / Qwen and MILCO controls
 
@@ -924,6 +924,16 @@ from steady-state token/s but recorded in the profile as `warmup_seconds`.
 Compiled artifacts use a non-persistent tmpfs and are rebuilt after container
 recreation rather than being writable persistent code.
 
+On CUDA the tuner keeps the BGE reranker resident while measuring embedding.
+It then measures reranking independently before the optional cold compile.
+The `rerank_batch_policy` in the saved profile records the chosen batch sizes
+by padded pair length. Serving groups tokenized pairs across each request,
+scores each microbatch once and restores the original passage indices.
+Longer unmeasured lengths use batch one. When automatic OOM recovery is
+enabled, a smaller batch is retried and becomes the ceiling for the rest
+of that request. Profiles without this policy use the FlagEmbedding scorer.
+Within one window of queued BASIC embedding requests, query groups run first.
+
 CPU quick tuning measures the production BASIC output (dense + sparse +
 ColBERT), not a dense-only proxy. Torch and ONNX are compared at the same
 thread count. If ONNX wins, every thread candidate rebuilds the actual ORT
@@ -991,9 +1001,10 @@ any relevant field invalidates the persisted decision and causes a new
 calibration rather than carrying one host's result to different hardware or a
 materially different software stack.
 
-RTX 50xx support is intentionally measurement-driven. A 16 GiB GPU explores
+In quick mode a 16 GiB GPU explores
 short-input batches up to 16 and an at-least-23 GiB GPU up to 32; the limits
-decrease with sequence length and every candidate remains subject to quality,
+decrease with sequence length. Full mode doubles the 128-token ceiling on
+GPUs with at least 7.5 GiB, up to 32. Every candidate remains subject to quality,
 stability and the 80% memory gate. A different GPU always receives a new
 fingerprint and local benchmark. If its compiled candidate clears the promotion
 thresholds, compile is persisted; otherwise it keeps eager while still

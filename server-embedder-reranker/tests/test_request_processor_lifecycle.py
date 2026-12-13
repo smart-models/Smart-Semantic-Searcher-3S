@@ -87,6 +87,10 @@ class TestRequestProcessorLifecycle(unittest.IsolatedAsyncioTestCase):
     async def test_basic_cpu_query_precedes_ingest_in_same_window(self):
         await self.assert_query_precedes_ingest()
 
+    async def test_basic_gpu_query_precedes_ingest_in_same_window(self):
+        self.server.has_cuda = True
+        await self.assert_query_precedes_ingest()
+
     async def assert_query_precedes_ingest(self):
         self.processor.queue = asyncio.Queue(maxsize=4)
         self.processor.accumulation_timeout = 1
