@@ -174,7 +174,8 @@ def test_rerank_capacity_exceeded_advises_shortening_not_splitting():
     message = describe_error(err(413, detail))
     assert "passage length" in message
     assert "QUERY_RERANK_MAX_CHARS" in message
-    assert "QWEN_RERANK_MAX_LENGTH" in message
+    assert "BGE_RERANK_MAX_LENGTH for BASIC" in message
+    assert "QWEN_RERANK_MAX_LENGTH for ADVANCED" in message
     # This is the inversion the fix corrects: the old body-size fallback
     # told the agent to split/reduce the count, which is the wrong lever.
     assert "split" not in message.lower()

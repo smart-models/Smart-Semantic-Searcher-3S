@@ -180,9 +180,9 @@ Use a supported Python interpreter with the repository's pytest and Ruff tools
 installed. From the repository root, these Windows examples select Python 3.11:
 
 ```powershell
-py -3.11 -m pytest scripts/test_guide_links.py scripts/test_guide_navigation.py scripts/test_guide_models.py scripts/test_branding_contract.py -q
-py -3.11 -m ruff check scripts/test_guide_links.py scripts/test_guide_navigation.py scripts/test_guide_models.py scripts/test_branding_contract.py
-py -3.11 -m ruff format --check scripts/test_guide_links.py scripts/test_guide_navigation.py scripts/test_guide_models.py scripts/test_branding_contract.py
+py -3.11 -m pytest scripts/test_guide_links.py scripts/test_guide_navigation.py scripts/test_guide_environment.py scripts/test_guide_models.py scripts/test_branding_contract.py -q
+py -3.11 -m ruff check scripts/test_guide_links.py scripts/test_guide_navigation.py scripts/test_guide_environment.py scripts/test_guide_models.py scripts/test_branding_contract.py
+py -3.11 -m ruff format --check scripts/test_guide_links.py scripts/test_guide_navigation.py scripts/test_guide_environment.py scripts/test_guide_models.py scripts/test_branding_contract.py
 ```
 
 In an activated environment, use `python -m` with the same arguments. The link

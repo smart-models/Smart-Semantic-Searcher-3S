@@ -116,7 +116,8 @@ These estimates are not physical RAM/VRAM limits.
 reranker's GPU memory. It is
 deterministic — retrying will not help — and the lever is passage
 **length**, not `rerank_top_k`: shorten passages via `QUERY_RERANK_MAX_CHARS`
-on the middleware or `QWEN_RERANK_MAX_LENGTH` on the Smart Embedder. A `502`
+on the middleware or lower the active Smart Embedder limit
+(`BGE_RERANK_MAX_LENGTH` for BASIC, `QWEN_RERANK_MAX_LENGTH` for ADVANCED). A `502`
 whose text mentions `Smart Embedder server error 503` and
 `rerank_vram_pressure` is the transient counterpart — the middleware already
 retried it three times — and is fixed by retrying again or lowering

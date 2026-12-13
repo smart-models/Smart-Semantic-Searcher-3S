@@ -1745,6 +1745,7 @@ class RerankerWrapperTests(unittest.TestCase):
         self.assertEqual(exc.detail["error"], "rerank_capacity_exceeded")
         self.assertEqual(exc.detail["passages"], 200)
         self.assertEqual(exc.detail["batch_tokens"], 8100)
+        self.assertIn("QWEN_RERANK_MAX_LENGTH", exc.detail["message"])
 
     def test_transient_pressure_is_503_with_retry_after(self):
         module = load_server({"EMBEDDER_PROFILE": "advanced"})
@@ -1767,7 +1768,7 @@ class RerankerWrapperTests(unittest.TestCase):
         # The BGE path reports estimated_bytes=0 because it has no per-token
         # cost model. Unknown must not be read as "fits", or every BGE
         # capacity failure would be retried three times by the middleware.
-        module = load_server({"EMBEDDER_PROFILE": "advanced"})
+        module = load_server({"EMBEDDER_PROFILE": "basic"})
         failure = module.vram_budget.VramExhausted(
             batch_items=1,
             batch_tokens=8192,
@@ -1779,6 +1780,7 @@ class RerankerWrapperTests(unittest.TestCase):
         exc = module._rerank_capacity_response(failure, passage_count=1)
 
         self.assertEqual(exc.status_code, 413)
+        self.assertIn("BGE_RERANK_MAX_LENGTH", exc.detail["message"])
 
     def test_unknown_cost_above_batch_size_one_stays_retryable(self):
         module = load_server({"EMBEDDER_PROFILE": "advanced"})

@@ -4991,10 +4991,15 @@ def _rerank_capacity_response(failure, passage_count: int):
     if not single_item_fits_baseline:
         rerank_capacity_rejections.labels(reason="oversized").inc()
         detail["error"] = "rerank_capacity_exceeded"
+        limit_name = (
+            "BGE_RERANK_MAX_LENGTH"
+            if ACTIVE_PROFILE["profile"] == EMBEDDER_PROFILE_BASIC
+            else "QWEN_RERANK_MAX_LENGTH"
+        )
         detail["message"] = (
             "A single query/passage pair exceeds the available GPU memory. "
             "Shorten the passages (see QUERY_RERANK_MAX_CHARS) or lower "
-            "QWEN_RERANK_MAX_LENGTH; retrying the same request will not help."
+            f"{limit_name}; retrying the same request will not help."
         )
         return HTTPException(status_code=413, detail=detail)
 

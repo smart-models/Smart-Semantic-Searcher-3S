@@ -319,7 +319,8 @@ def describe_error(exc: Exception) -> str:
                 f"Error: rerank capacity exceeded{detail_suffix}. Retrying "
                 "will not help — the lever is passage length, not passage "
                 "count. Shorten passages (QUERY_RERANK_MAX_CHARS) or lower "
-                "QWEN_RERANK_MAX_LENGTH on the Smart Embedder."
+                "the active Smart Embedder limit (BGE_RERANK_MAX_LENGTH for BASIC, "
+                "QWEN_RERANK_MAX_LENGTH for ADVANCED)."
             )
         lowered = text.lower()
         export_limit = next(

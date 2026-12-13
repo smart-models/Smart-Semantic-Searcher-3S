@@ -599,7 +599,7 @@ Python, while `BGE_*`, `QWEN_*` and `MILCO_*` keep their names end to end.
 | `SMART_EMBEDDER_LENGTH_AWARE_BATCHING` | `true` | Group inputs by estimated length before micro-batching, then restore API order |
 | `EMBEDDER_NUM_THREADS` | autotuned on CPU | Explicit intra-op thread override |
 | `EMBEDDER_INTEROP_THREADS` | runtime default | Explicit CPU inter-op thread override |
-| `SMART_EMBEDDER_NATIVE_THREADS` | `4` | Cap for the native OpenMP/OpenBLAS/MKL pools (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS` in the container). Those pools size to every host CPU, not the `cpus:` quota; on a many-core host that exceeds `pids_limit` and model loading crashes. Keep it equal to `cpus:` |
+| `SMART_EMBEDDER_NATIVE_THREADS` | CPU launcher quota (up to 8 host logical CPUs by default), Compose fallback `4` | Cap for the native OpenMP/OpenBLAS/MKL pools (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS` in the container). Those pools size to every host CPU, not the `cpus:` quota; on a many-core host that exceeds `pids_limit` and model loading crashes. Keep it equal to `cpus:` |
 | `PYTORCH_CUDA_ALLOC_CONF` | `expandable_segments:True,throw_on_cudamalloc_oom:True` | CUDA allocator tuning for the GPU target |
 | `SMART_EMBEDDER_HF_HUB_DISABLE_XET` | `1` | Download transport for the preparation containers (`HF_HUB_DISABLE_XET`). `1` uses plain HTTP, which writes each file as it arrives and resumes it after a dropped connection; `0` allows Xet, which can be faster on a stable link but can lose a partly downloaded file once its retries run out |
 | `SMART_EMBEDDER_VRAM_RESERVE_MB` | `512` | VRAM held back from the reranker token-budget calibration measured at startup. Valid range: 0..65536 |
@@ -961,10 +961,13 @@ Full CPU calibration also benchmarks local FP32 and dynamically quantized
 INT8 ONNX exports. A candidate must improve the median time by more than
 5%, preserve the test ordering and stay within 0.1 of each reference logit.
 This small parity check does not measure relevance on an operator's corpus.
-The selected graph lives beside
-the profile in a dedicated directory. PyTorch stays resident for fallback.
-Allow extra preparation time, disk space and RAM for export. If the time
-budget expires after embedding, that saved configuration remains usable.
+The selected graphs persist beside the BASIC profile. After the new profile is
+published, preparation removes superseded graph directories it created for that
+profile. Older directories without an ownership identifier are preserved.
+PyTorch stays resident for fallback. Allow extra preparation time, disk space
+and RAM for export. While the reranker is being calibrated, the previous valid
+profile stays available. On a first run the runner saves the embedding decision
+as a recovery checkpoint.
 
 Larger CPU allocations get their own search. Quick mode considers the assigned
 physical and logical/SMT limits, batches up to 8 and up to four lanes; full
@@ -1518,8 +1521,9 @@ intentionally omitted from this file because the suites continue to grow.
 - **The serving container mounts model and state volumes read-only**; only the
   non-exposed init container writes them, and it drops `CHOWN`/`SETUID`/
   `SETGID` before importing any model or network library.
-- **Compiled Torch/Triton/ONNX artifacts live on non-persistent tmpfs**, not on
-  a writable persistent volume — they are generated native code.
+- **TorchInductor and Triton use executable tmpfs for generated code.** Prepared
+  BASIC reranker graphs and ADVANCED Qwen ONNX exports persist in runtime state.
+  Preparation writes them and serving opens them from its read-only mount.
 - **Quality gates are not advisory.** A candidate that fails dense/sparse/
   ColBERT parity, the memory gate or the stability gate is not promoted, no
   matter how fast it measured.
