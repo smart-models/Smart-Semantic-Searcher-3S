@@ -80,6 +80,21 @@ class TestRequestProcessorLifecycle(unittest.IsolatedAsyncioTestCase):
                 self.fail("processor did not reach the expected state")
             await asyncio.sleep(0)
 
+    async def test_basic_cpu_query_precedes_ingest_in_same_window(self):
+        self.processor.queue = asyncio.Queue(maxsize=4)
+        self.processor.accumulation_timeout = 1
+        self.backend.release.set()
+        ingest = self.submit("document")
+        request = self.server.EmbedRequest(
+            sentences=["query"], input_type="query", return_colbert=False
+        )
+        query = asyncio.create_task(self.processor.process_request(request))
+        self.tasks.append(query)
+        await self.until(lambda: self.processor.queue.qsize() == 2)
+        await self.processor.start_processing_loop()
+        await asyncio.gather(ingest, query)
+        self.assertEqual(self.backend.calls, [["query"], ["document"]])
+
     @book_case("TB-LIFE-001")
     async def test_cancellation_during_admission_cleans_future_and_counter(self):
         self.processor.queue.put_nowait(("occupied", None, time.monotonic()))

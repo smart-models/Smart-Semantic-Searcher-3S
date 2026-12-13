@@ -47,6 +47,14 @@ class AutotuneConfigTests(unittest.TestCase):
         )
         self.assertEqual(config.max_seconds, 120.0)
 
+    def test_cpu_budget_includes_reranker_unless_overridden(self):
+        env = {"CUDA_VISIBLE_DEVICES": "-1"}
+        self.assertEqual(autotune.AutotuneConfig.from_env(env).max_seconds, 240)
+        env["SMART_EMBEDDER_AUTOTUNE"] = "full"
+        self.assertEqual(autotune.AutotuneConfig.from_env(env).max_seconds, 1200)
+        env["SMART_EMBEDDER_AUTOTUNE_MAX_SECONDS"] = "45"
+        self.assertEqual(autotune.AutotuneConfig.from_env(env).max_seconds, 45)
+
     def test_explicit_values_and_full_budget_are_resolved(self):
         config = autotune.AutotuneConfig.from_env(
             {
@@ -616,6 +624,15 @@ class HierarchicalTunerTests(unittest.TestCase):
         self.assertEqual(outcome.selected["inference_concurrency"], 1)
         self.assertEqual(outcome.selected["batch_policy"][0]["batch_size"], 4)
         self.assertEqual(outcome.selected["batch_policy"][-1]["batch_size"], 1)
+
+    def test_intermediate_cpu_budgets_respect_quota(self):
+        for limit in (4, 6, 8, 12, 16):
+            space = autotune.cpu_candidate_space(
+                {"effective_cpu_count": limit}, "quick"
+            )
+            self.assertEqual(max(space["threads"]), limit)
+            for n in (4, 6, 8, 12, 16):
+                self.assertEqual(n in space["threads"], n <= limit)
 
     def test_cpu_candidate_space_bounds_threads_and_lanes(self):
         space = autotune.cpu_candidate_space(

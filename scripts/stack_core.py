@@ -34,6 +34,7 @@ import csv
 import io
 import ipaddress
 import json
+import os
 import re
 import sys
 from dataclasses import asdict, dataclass, field
@@ -1104,6 +1105,7 @@ def build_plan(
     cli: Mapping[str, str],
     *,
     gpu_probe: GpuProbe | None = None,
+    host_cpus: int = 4,
 ) -> Plan:
     """Turn one resolved environment and one parsed intent into an execution plan.
 
@@ -1117,6 +1119,16 @@ def build_plan(
     # canonical value on PowerShell and on bash, whatever the casing in the
     # process environment or in .env.
     plan.environment["SMART_EMBEDDER_PROFILE"] = settings.embedder_profile
+    if settings.hardware == "cpu" and settings.embedder_profile == "basic":
+        limit = environment.get("BASIC_CPU_LIMIT", "").strip()
+        if limit and not re.fullmatch(r"[1-9][0-9]{0,3}", limit):
+            raise ConfigurationError(
+                "BASIC_CPU_LIMIT must be a positive integer (1-9999)."
+            )
+        budget = limit or str(min(host_cpus, 8))
+        plan.environment["STACK_EMBEDDER_CPU_QUOTA"] = budget
+        if not environment.get("SMART_EMBEDDER_NATIVE_THREADS"):
+            plan.environment["SMART_EMBEDDER_NATIVE_THREADS"] = budget
     if settings.gpu_uuid:
         plan.environment["STACK_GPU_DEVICE"] = settings.gpu_uuid
     if settings.autotune_mode:
@@ -1271,7 +1283,9 @@ def main(stdin_text: str | None = None) -> int:
     shell_format = "--format=sh" in sys.argv[1:]
     try:
         facts = decode_gpu_probe(cli["gpu-probe"]) if "gpu-probe" in cli else None
-        plan = build_plan(environment, cli, gpu_probe=facts)
+        plan = build_plan(
+            environment, cli, gpu_probe=facts, host_cpus=os.cpu_count() or 4
+        )
         rendered = render_shell(plan) if shell_format else None
     except ConfigurationError as error:
         print(f"[ERROR] {error}", file=sys.stderr)

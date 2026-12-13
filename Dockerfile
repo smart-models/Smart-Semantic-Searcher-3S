@@ -152,6 +152,7 @@ COPY --chown=appuser:appuser \
     server-embedder-reranker/advanced_autotune_quality.py \
     server-embedder-reranker/advanced_milco_runtime.py \
     server-embedder-reranker/advanced_qwen_onnx_backend.py \
+    server-embedder-reranker/basic_cpu_rerank.py \
     server-embedder-reranker/basic_autotune_tokens.py \
     server-embedder-reranker/basic_onnx_backend.py \
     server-embedder-reranker/basic_autotune_runner.py \
@@ -244,6 +245,7 @@ COPY --chown=appuser:appuser \
     server-embedder-reranker/advanced_autotune_quality.py \
     server-embedder-reranker/advanced_milco_runtime.py \
     server-embedder-reranker/advanced_qwen_onnx_backend.py \
+    server-embedder-reranker/basic_cpu_rerank.py \
     server-embedder-reranker/basic_autotune_tokens.py \
     server-embedder-reranker/basic_onnx_backend.py \
     server-embedder-reranker/basic_autotune_runner.py \

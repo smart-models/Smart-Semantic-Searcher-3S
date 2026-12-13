@@ -1016,3 +1016,20 @@ def test_the_new_commands_share_the_overlay_decision(command):
     assert argv_of(plan, 0)[: len(expected_base(private=True))] == expected_base(
         private=True
     )
+
+
+def test_basic_cpu_budget_is_scoped_and_respects_overrides():
+    plan = build_plan(
+        {}, {**BASE_INTENT, "command": "up", "hardware": "cpu"}, host_cpus=16
+    )
+    assert plan.environment["STACK_EMBEDDER_CPU_QUOTA"] == "8"
+    assert plan.environment["SMART_EMBEDDER_NATIVE_THREADS"] == "8"
+    custom = gpu_plan({"BASIC_CPU_LIMIT": "6"}, hardware="cpu")
+    assert custom.environment["STACK_EMBEDDER_CPU_QUOTA"] == "6"
+    for plan in (
+        gpu_plan(),
+        gpu_plan({"SMART_EMBEDDER_PROFILE": "advanced"}, hardware="cpu"),
+    ):
+        assert "STACK_EMBEDDER_CPU_QUOTA" not in plan.environment
+    with pytest.raises(ConfigurationError, match="BASIC_CPU_LIMIT"):
+        gpu_plan({"BASIC_CPU_LIMIT": "-1"}, hardware="cpu")

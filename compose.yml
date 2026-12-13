@@ -444,6 +444,7 @@ services:
   smart-embedder-init-cpu:
     <<: *smart-init
     profiles: [cpu]
+    cpus: ${STACK_EMBEDDER_CPU_QUOTA:-4}
     image: hybrid-manager/smart-embedder:cpu-local
     pull_policy: never
     container_name: embedder-server-init-cpu
@@ -470,6 +471,7 @@ services:
   smart-embedder-cpu:
     <<: *smart-service
     profiles: [cpu]
+    cpus: ${STACK_EMBEDDER_CPU_QUOTA:-4}
     build:
       context: .
       dockerfile: Dockerfile

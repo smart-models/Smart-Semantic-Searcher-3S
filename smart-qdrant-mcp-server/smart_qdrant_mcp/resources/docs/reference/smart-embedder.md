@@ -619,7 +619,8 @@ Python, while `BGE_*`, `QWEN_*` and `MILCO_*` keep their names end to end.
 | `BGE_TORCH_COMPILE` | `auto` | Measure eager versus compiled execution, or use `on`/`off` as an explicit override |
 | `BGE_TORCH_COMPILE_MODE` | `default` | PyTorch Inductor compile mode |
 | `BGE_RERANK_MAX_LENGTH` | `8192` | Query+passage limit; BAAI recommends 1024 for practical use |
-| `BGE_RERANK_BATCH_SIZE` | `min(batch_size, 32)` | Reranker microbatch limit |
+| `BASIC_CPU_LIMIT` | empty | Launcher ceiling for BASIC CPU preparation and serving. Defaults to the smaller of eight and the host logical CPU count. |
+| `BGE_RERANK_BATCH_SIZE` | CPU calibrated, otherwise `min(batch_size, 32)` | Reranker microbatch limit |
 
 ### ADVANCED / Qwen and MILCO controls
 
@@ -891,7 +892,7 @@ safe defaults.
 | `SMART_EMBEDDER_AUTOTUNE` | `off`, `quick`, `full`; `quick` | First-start behaviour |
 | `SMART_EMBEDDER_TUNING_OBJECTIVE` | `balanced`, `throughput`, `latency`; `balanced` | Selection objective |
 | `SMART_EMBEDDER_AUTOTUNE_FORCE` | `false`, `true`; `false` | Ignore a reusable profile whenever preparation runs while true |
-| `SMART_EMBEDDER_AUTOTUNE_MAX_SECONDS` | `120` quick, configurable | Target measurement budget; checked between bounded candidates. ADVANCED also uses it when its own budget is unset, and its quick budget is then fixed instead of adaptive |
+| `SMART_EMBEDDER_AUTOTUNE_MAX_SECONDS` | BASIC quick CPU `240`, GPU `120` | Target measurement budget; checked between bounded candidates. ADVANCED also uses it when its own budget is unset, and its quick budget is then fixed instead of adaptive |
 | `SMART_EMBEDDER_AUTOTUNE_PROFILE` | path in `/app/runtime_state/autotune` | Persisted BASIC operational profile |
 
 For startup mode selection and a single forced preparation request, see the
@@ -930,6 +931,28 @@ cgroup CPU limit. The selected topology must pass a separate 512-token canary;
 `full` additionally validates 1,024, 2,048 and 8,192 tokens. Unsafe quality,
 memory, stability or deadline results fall back to Torch FP32, one thread, one
 lane and batch one.
+
+For BASIC CPU the launcher sets matching init and serving quotas. Set
+`BASIC_CPU_LIMIT=4` to restore the previous quota. Without an explicit native
+thread override, the launcher aligns OpenMP, MKL and OpenBLAS with that quota.
+Within the quota the tuner measures thread counts including six and twelve
+when available. The quota limits CPU time without reserving cores.
+
+If time remains after embedding calibration, the CPU runner measures reranker
+batches of 4, 2, 8 and 1 on eight multilingual pairs. It groups pairs by token
+length across a request, restores the input order, and performs a single
+forward pass per batch. Pairs exceeding 512 tokens run individually.
+A shared executor serializes embedding and reranking.
+Query groups precede document groups within each collected embedding window.
+
+Full CPU calibration also benchmarks local FP32 and dynamically quantized
+INT8 ONNX exports. A candidate must improve the median time by more than
+5%, preserve the test ordering and stay within 0.1 of each reference logit.
+This small parity check does not measure relevance on an operator's corpus.
+The selected graph lives beside
+the profile in a dedicated directory. PyTorch stays resident for fallback.
+Allow extra preparation time, disk space and RAM for export. If the time
+budget expires after embedding, that saved configuration remains usable.
 
 Larger CPU allocations get their own search. Quick mode considers the assigned
 physical and logical/SMT limits, batches up to 8 and up to four lanes; full
@@ -1295,9 +1318,9 @@ Check the `autotune` object returned by `/health` (and, for ADVANCED, the
 pre-start result` log line before expanding the rollout.
 Restart once and require `action=reused`. Use `full` only for an explicit audit:
 it adds three-sample exploratory stages and long-sequence canaries, so it is
-not a first-start default. Its default budget is already longer (600 s for
-BASIC, 1,800 s for ADVANCED); a budget you set yourself is a fixed limit, so
-raise it rather than lower it when a full audit needs more time.
+not a first-start default. Its default budget is already longer (1,200 s for
+BASIC CPU, 600 s for BASIC GPU and 1,800 s for ADVANCED). An explicit
+budget sets a fixed limit. Increase it if an audit needs more time.
 
 **Roll back** immediately with `SMART_EMBEDDER_AUTOTUNE=off` or explicit safe
 backend overrides.

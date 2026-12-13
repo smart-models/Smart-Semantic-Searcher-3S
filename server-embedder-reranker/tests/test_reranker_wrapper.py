@@ -1362,6 +1362,25 @@ class RerankerWrapperTests(unittest.TestCase):
                 normalize_dense=False,
             )
 
+    def test_cpu_onnx_failure_retries_once_and_stays_on_torch(self):
+        module = load_server()
+        wrapper = module.RerankerWrapper(module.BGE_RERANKER_MODEL)
+        wrapper.cpu_session = object()
+        pairs = [["question", "answer"]]
+        with (
+            patch.object(module.basic_cpu_rerank, "encode", return_value=[{}]),
+            patch.object(
+                module.basic_cpu_rerank,
+                "score",
+                side_effect=[RuntimeError("bad graph"), [0.0], [1.0]],
+            ) as score,
+            self.assertLogs(level="ERROR"),
+        ):
+            self.assertEqual(wrapper._score_cpu(pairs, True), [0.5])
+            self.assertIsNone(wrapper.cpu_session)
+            self.assertEqual(wrapper._score_cpu(pairs, False), [1.0])
+            self.assertEqual(score.call_count, 3)
+
     def test_bge_backend_uses_flag_reranker_compute_score(self):
         module = load_server()
         wrapper = module.RerankerWrapper(module.BGE_RERANKER_MODEL)

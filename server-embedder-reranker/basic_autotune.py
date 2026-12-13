@@ -47,6 +47,7 @@ AUTOTUNE_ARTIFACT_FILES = (
     "basic_autotune.py",
     "basic_autotune_runner.py",
     "basic_autotune_tokens.py",
+    "basic_cpu_rerank.py",
     "basic_onnx_backend.py",
     "smart-embedder.py",
     "request_budget.py",
@@ -151,6 +152,8 @@ class AutotuneConfig:
             or default_path
         )
         max_seconds_default = 600.0 if mode == "full" else 120.0
+        if values.get("CUDA_VISIBLE_DEVICES") == "-1":
+            max_seconds_default = 1200.0 if mode == "full" else 240.0
         return cls(
             mode=mode,
             objective=objective,
@@ -1254,7 +1257,7 @@ def cpu_candidate_space(cpu: Mapping[str, Any], mode: str) -> dict:
     physical = min(effective, int(cpu.get("physical_core_count") or effective))
     # Logical workers sometimes help transformer kernels and sometimes only
     # contend with their SMT sibling. Keep both topology limits measurable.
-    threads = power_of_two_candidates(effective, include=(physical, effective))
+    threads = power_of_two_candidates(effective, include=(6, 12, physical, effective))
     batch_cap = 16 if mode == "full" else (8 if effective >= 8 else 4)
     batch_limit = min(batch_cap, max(1, effective * 2))
     batches = power_of_two_candidates(batch_limit)

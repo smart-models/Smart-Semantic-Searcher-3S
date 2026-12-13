@@ -39,6 +39,7 @@ from basic_autotune import (
     resolve_runtime_profile,
     source_artifact_digest,
 )
+import basic_cpu_rerank
 from basic_onnx_backend import BgeM3OnnxBackend
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
@@ -1317,7 +1318,9 @@ MILCO_PROJECTION_CHUNK_TOKENS = _env_int_range(
 )
 BGE_RERANK_BATCH_SIZE = _env_int_range(
     "BGE_RERANK_BATCH_SIZE",
-    max(1, min(device_batch_size, 32)),
+    min(512, _profile_int("rerank_batch_size", min(device_batch_size, 32)))
+    if not has_cuda and ACTIVE_PROFILE["profile"] == EMBEDDER_PROFILE_BASIC
+    else max(1, min(device_batch_size, 32)),
     min_value=1,
     max_value=512,
 )
@@ -3605,6 +3608,23 @@ class RerankerWrapper:
         self.model = FlagReranker(model_path, use_fp16=use_fp16)
         _ensure_prepare_for_model_compat(self.model.tokenizer)
         self._score_fn = self._score_bge
+        self.cpu_session = None
+        if not has_cuda and AUTOTUNE_SELECTED.get("rerank_runtime"):
+            self.model.model.eval()
+            self._score_fn = self._score_cpu
+            runtime = AUTOTUNE_SELECTED["rerank_runtime"]
+            folder = AUTOTUNE_SELECTED.get("rerank_directory", "")
+            if runtime in ("onnx-fp32", "onnx-int8") and re.fullmatch(
+                r"bge-[a-zA-Z0-9_-]+", folder
+            ):
+                try:
+                    self.cpu_session = basic_cpu_rerank.open_session(
+                        Path(AUTOTUNE_CONFIG.profile_path).parent / folder,
+                        runtime,
+                        _cpu_threads,
+                    )
+                except Exception:
+                    logging.exception("Cannot load BGE graph, using PyTorch")
 
         if has_cuda:
             logging.info("Performing reranker warm-up...")
@@ -3979,6 +3999,30 @@ class RerankerWrapper:
 
         return prepared_pairs, response_warnings
 
+    def _score_cpu(self, pairs, normalize, deadline=None):
+        if not pairs:
+            return []
+        rows = basic_cpu_rerank.encode(
+            self.model.tokenizer, pairs, BGE_RERANK_MAX_LENGTH
+        )
+        try:
+            scores = basic_cpu_rerank.score(
+                self.model, rows, BGE_RERANK_BATCH_SIZE, self.cpu_session, deadline
+            )
+        except Exception:
+            if self.cpu_session is None:
+                raise
+            if deadline is not None:
+                deadline.check()
+            logging.exception("BGE ONNX scoring failed, switching to PyTorch")
+            self.cpu_session = None
+            scores = basic_cpu_rerank.score(
+                self.model, rows, BGE_RERANK_BATCH_SIZE, deadline=deadline
+            )
+        if normalize:
+            return [basic_cpu_rerank.sigmoid(s) for s in scores]
+        return scores
+
     def _score_bge(
         self, pairs: List[List[str]], normalize: bool, deadline=None
     ) -> List[float]:
@@ -4300,7 +4344,11 @@ class RequestProcessor:
                         option_groups[options_key] = []
                     option_groups[options_key].append((req_id, req_data, enqueued_at))
 
-                for options_key, group_requests in option_groups.items():
+                groups = option_groups.items()
+                if not has_cuda and ACTIVE_PROFILE["profile"] == EMBEDDER_PROFILE_BASIC:
+                    # Prioritize queries only within this finite scheduling window.
+                    groups = sorted(groups, key=lambda group: group[0][-1] != "query")
+                for options_key, group_requests in groups:
                     group_requests = [
                         item
                         for item in group_requests

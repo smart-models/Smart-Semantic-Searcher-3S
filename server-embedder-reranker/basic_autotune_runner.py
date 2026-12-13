@@ -706,6 +706,28 @@ def run(args: argparse.Namespace) -> dict:
         duration_seconds=time.monotonic() - started,
     )
     save_profile_locked(Path(config.profile_path), profile)
+    if (
+        not args.simulate
+        and not fallback_reason
+        and device == "cpu"
+        and time.monotonic() < started + config.max_seconds
+    ):
+        from basic_cpu_rerank import calibrate
+
+        try:
+            del benchmark, models, model
+            rerank = calibrate(
+                config, selected["threads"], started + config.max_seconds, results
+            )
+            selected.update(rerank)
+            profile.update(
+                selected=selected,
+                results=results,
+                duration_seconds=time.monotonic() - started,
+            )
+            save_profile_locked(Path(config.profile_path), profile)
+        except Exception as exc:
+            print(f"BGE reranker calibration skipped: {exc}", file=sys.stderr)
     return {
         "action": "calibrated" if fallback_reason is None else "fallback",
         "profile_path": config.profile_path,
