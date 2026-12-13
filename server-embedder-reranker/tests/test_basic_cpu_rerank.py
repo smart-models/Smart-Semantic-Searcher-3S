@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import basic_cpu_rerank as cpu  # noqa: E402
+import basic_autotune as autotune  # noqa: E402
 
 
 class BasicCpuRerankTest(unittest.TestCase):
@@ -44,12 +45,29 @@ class BasicCpuRerankTest(unittest.TestCase):
             patch.object(cpu, "open_session", side_effect=lambda d, name, n: name),
             self.assertLogs(level="WARNING"),
         ):
-            config = SimpleNamespace(mode="full", profile_path=Path(root) / "profile")
-            chosen = cpu.calibrate(config, 4, 1000, results)
-            self.assertEqual(chosen["rerank_runtime"], "onnx-fp32")
-            self.assertEqual(chosen["rerank_batch_size"], 2)
-            self.assertFalse(results[-1]["quality_pass"])
-            self.assertTrue((Path(root) / chosen["rerank_directory"]).is_dir())
+            path = Path(root) / "profile"
+            for attempt in range(2):
+                with tempfile.TemporaryDirectory(dir=root) as tmp:
+                    stage = Path(tmp)
+                    (stage / "onnx-fp32.onnx").write_text(str(attempt))
+                    chosen = cpu.calibrate("full", 4, clock + 1000, results, stage)
+                    self.assertEqual(chosen["rerank_runtime"], "onnx-fp32")
+                    self.assertEqual(chosen["rerank_batch_size"], 2)
+                    self.assertFalse(results[-1]["quality_pass"])
+                    autotune.save_profile_locked(
+                        path,
+                        {
+                            "schema_version": autotune.AUTOTUNE_SCHEMA_VERSION,
+                            "selected": chosen,
+                        },
+                        rerank_stage=stage,
+                    )
+                active = (
+                    Path(root)
+                    / autotune.load_profile(path)["selected"]["rerank_directory"]
+                )
+                self.assertEqual(list(Path(root).glob("bge-*")), [active])
+                self.assertEqual((active / "onnx-fp32.onnx").read_text(), str(attempt))
 
     def test_quality_gate(self):
         self.assertTrue(cpu.acceptable([1, 2], [1.01, 2.01]))

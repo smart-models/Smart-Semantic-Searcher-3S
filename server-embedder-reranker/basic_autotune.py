@@ -15,14 +15,17 @@ import errno
 import hashlib
 import importlib.metadata
 import json
+import logging
 import math
 import os
 import platform
 import re
+import shutil
 import statistics
 import subprocess
 import tempfile
 import time
+import uuid
 from contextlib import AbstractContextManager, suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -873,22 +876,71 @@ def atomic_write_profile(path: Path, profile: Mapping[str, Any]) -> None:
             temporary_path.unlink()
 
 
+def _remove_reranker_generation(directory: Path) -> None:
+    try:
+        shutil.rmtree(directory)
+    except OSError as exc:
+        logging.warning(
+            "Could not remove retired reranker graphs %s: %s", directory, exc
+        )
+
+
 def save_profile_locked(
     path: Path,
     profile: Mapping[str, Any],
     *,
     timeout_seconds: float = 30.0,
-) -> None:
+    rerank_stage: Optional[Path] = None,
+    only_if_missing: bool = False,
+) -> Mapping[str, Any]:
     """Persist a BASIC profile atomically while holding its lock.
 
     Args:
         path: Destination profile path.
         profile: Complete JSON-serializable profile document.
         timeout_seconds: Maximum time allowed for lock acquisition.
+        rerank_stage: Completed private export to publish with this profile.
+        only_if_missing: Write a recovery checkpoint when no valid profile exists.
     """
     lock_path = path.with_suffix(path.suffix + ".lock")
     with ProfileLock(lock_path, timeout_seconds=timeout_seconds):
-        atomic_write_profile(path, profile)
+        if only_if_missing:
+            existing = load_profile(path)
+            if existing is not None:
+                return existing
+        # Profiles may share a parent. Only collect generations we own.
+        owner = hashlib.sha256(os.fsencode(os.path.normcase(path.name))).hexdigest()
+        prefix = f"bge-{owner}-"
+        generation = None
+        if rerank_stage is not None:
+            generation = path.parent / (prefix + uuid.uuid4().hex)
+            profile = {
+                **profile,
+                "selected": {
+                    **profile["selected"],
+                    "rerank_directory": generation.name,
+                },
+            }
+            rerank_stage.rename(generation)
+        try:
+            atomic_write_profile(path, profile)
+        except Exception:
+            if generation is not None:
+                # Directory fsync can fail after os.replace has already committed.
+                persisted = load_profile(path)
+                if not path.exists() or (
+                    persisted is not None
+                    and persisted["selected"].get("rerank_directory") != generation.name
+                ):
+                    _remove_reranker_generation(generation)
+            raise
+        active = profile["selected"].get("rerank_directory")
+        for directory in path.parent.glob(prefix + "*"):
+            if directory.name != active and re.fullmatch(
+                r"[a-f0-9]{32}", directory.name[len(prefix) :]
+            ):
+                _remove_reranker_generation(directory)
+        return profile
 
 
 @dataclass(frozen=True)

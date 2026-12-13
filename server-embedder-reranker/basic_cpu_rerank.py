@@ -4,8 +4,6 @@ import logging
 import math
 import statistics
 import time
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from model_revisions import MODEL_REVISIONS
 
@@ -149,7 +147,7 @@ def export_graphs(model, directory):
     yield "onnx-int8"
 
 
-def calibrate(config, threads, deadline, results):
+def calibrate(mode, threads, deadline, results, directory):
     """Benchmark a fixed multilingual workload independently of embedding batches."""
     import torch
     from FlagEmbedding import FlagReranker
@@ -217,23 +215,16 @@ def calibrate(config, threads, deadline, results):
                 best = dict(rerank_runtime=runtime, rerank_batch_size=size)
 
     measure("torch", None)
-    if config.mode != "full" or not best or time.monotonic() >= deadline:
+    if mode != "full" or not best or time.monotonic() >= deadline:
         return best
     torch_best = best.copy()
-    root = Path(config.profile_path).parent
     try:
-        with TemporaryDirectory(dir=root, prefix="stage-") as tmp:
-            directory = Path(tmp)
-            for runtime in export_graphs(model, directory):
-                if time.monotonic() >= deadline:
-                    break
-                measure(runtime, open_session(directory, runtime, threads))
-                if time.monotonic() >= deadline:
-                    break
-            if best["rerank_runtime"] != "torch":
-                target = root / directory.name.replace("stage-", "bge-", 1)
-                directory.rename(target)
-                best["rerank_directory"] = target.name
+        for runtime in export_graphs(model, directory):
+            if time.monotonic() >= deadline:
+                break
+            measure(runtime, open_session(directory, runtime, threads))
+            if time.monotonic() >= deadline:
+                break
     except Exception:
         logging.exception("ONNX calibration failed, retaining PyTorch")
         return torch_best

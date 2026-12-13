@@ -17,8 +17,10 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Mapping, Optional
 
 try:
@@ -751,34 +753,48 @@ def run(args: argparse.Namespace) -> dict:
         fallback_reason=fallback_reason,
         duration_seconds=time.monotonic() - started,
     )
-    save_profile_locked(Path(config.profile_path), profile)
-    if (
-        not args.simulate
-        and not fallback_reason
-        and device == "cpu"
-        and time.monotonic() < started + config.max_seconds
-    ):
-        from basic_cpu_rerank import calibrate
+    path = Path(config.profile_path)
+    with ExitStack() as staging:
+        rerank_stage = None
+        if (
+            not args.simulate
+            and not fallback_reason
+            and device == "cpu"
+            and time.monotonic() < started + config.max_seconds
+        ):
+            from basic_cpu_rerank import calibrate
 
-        try:
-            del benchmark, models, model
-            rerank = calibrate(
-                config, selected["threads"], started + config.max_seconds, results
-            )
-            selected.update(rerank)
-            profile.update(
-                selected=selected,
-                results=results,
-                duration_seconds=time.monotonic() - started,
-            )
-            save_profile_locked(Path(config.profile_path), profile)
-        except Exception as exc:
-            print(f"BGE reranker calibration skipped: {exc}", file=sys.stderr)
+            save_profile_locked(path, profile, only_if_missing=True)
+            try:
+                del benchmark, models, model
+                directory = Path(
+                    staging.enter_context(
+                        TemporaryDirectory(dir=path.parent, prefix="stage-")
+                    )
+                )
+                rerank = calibrate(
+                    config.mode,
+                    selected["threads"],
+                    started + config.max_seconds,
+                    results,
+                    directory,
+                )
+                if rerank.get("rerank_runtime") in ("onnx-fp32", "onnx-int8"):
+                    rerank_stage = directory
+                selected.update(rerank)
+                profile.update(
+                    selected=selected,
+                    results=results,
+                    duration_seconds=time.monotonic() - started,
+                )
+            except Exception as exc:
+                print(f"BGE reranker calibration skipped: {exc}", file=sys.stderr)
+        profile = save_profile_locked(path, profile, rerank_stage=rerank_stage)
     return {
         "action": "calibrated" if fallback_reason is None else "fallback",
         "profile_path": config.profile_path,
         "fingerprint_sha256": fingerprint_digest(fingerprint),
-        "selected": selected,
+        "selected": profile["selected"],
         "fallback_reason": fallback_reason,
         "duration_seconds": profile["duration_seconds"],
         "candidate_count": len(results),

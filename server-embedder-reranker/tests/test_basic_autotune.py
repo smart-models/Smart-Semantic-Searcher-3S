@@ -291,6 +291,74 @@ class ProfilePersistenceTests(unittest.TestCase):
             )
             self.assertFalse(path.with_suffix(".json.lock").exists())
 
+    def test_failed_publication_preserves_previous_graph_and_other_profiles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "cpu.json"
+            profile = self._profile()
+            profile["selected"]["rerank_runtime"] = "onnx-fp32"
+
+            def publish(destination):
+                with tempfile.TemporaryDirectory(dir=root) as staging:
+                    stage = Path(staging)
+                    (stage / "onnx-fp32.onnx").write_bytes(b"graph")
+                    autotune.save_profile_locked(
+                        destination, profile, rerank_stage=stage
+                    )
+                return (
+                    root
+                    / autotune.load_profile(destination)["selected"]["rerank_directory"]
+                )
+
+            active = publish(path)
+            other = publish(root / "other.json")
+            legacy = root / "bge-abcd1234"
+            legacy.mkdir()
+            previous = path.read_bytes()
+            autotune.save_profile_locked(path, self._profile(), only_if_missing=True)
+            with patch.object(
+                autotune, "atomic_write_profile", side_effect=OSError("disk full")
+            ):
+                with self.assertRaises(OSError):
+                    publish(path)
+            self.assertEqual(path.read_bytes(), previous)
+            self.assertEqual((active / "onnx-fp32.onnx").read_bytes(), b"graph")
+            self.assertEqual(set(root.glob("bge-*")), {active, other, legacy})
+            autotune.save_profile_locked(path, self._profile())
+            self.assertEqual(set(root.glob("bge-*")), {other, legacy})
+
+    def test_post_replace_failure_keeps_published_graph_and_next_save_retries_cleanup(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cpu.json"
+            profile = self._profile()
+            profile["selected"]["rerank_runtime"] = "onnx-int8"
+            write = autotune.atomic_write_profile
+
+            def fail_after_replace(path, value):
+                write(path, value)
+                raise OSError("directory fsync failed")
+
+            with tempfile.TemporaryDirectory(dir=tmp) as staging:
+                autotune.save_profile_locked(path, profile, rerank_stage=Path(staging))
+            first = autotune.load_profile(path)["selected"]["rerank_directory"]
+            with tempfile.TemporaryDirectory(dir=tmp) as staging:
+                (Path(staging) / "onnx-int8.onnx").write_bytes(b"second")
+                with patch.object(
+                    autotune, "atomic_write_profile", side_effect=fail_after_replace
+                ):
+                    with self.assertRaises(OSError):
+                        autotune.save_profile_locked(
+                            path, profile, rerank_stage=Path(staging)
+                        )
+            persisted = autotune.load_profile(path)
+            active = Path(tmp) / persisted["selected"]["rerank_directory"]
+            self.assertNotEqual(first, active.name)
+            self.assertEqual((active / "onnx-int8.onnx").read_bytes(), b"second")
+            autotune.save_profile_locked(path, persisted)
+            self.assertEqual(list(Path(tmp).glob("bge-*")), [active])
+
     def test_profile_is_invalidated_when_tuning_contract_changes(self):
         profile = self._profile()
         matching = autotune.AutotuneConfig.from_env()
