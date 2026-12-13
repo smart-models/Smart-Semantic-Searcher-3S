@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
@@ -324,15 +325,21 @@ def _default_int8_quantizer(
 ) -> None:
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
-    quantize_dynamic(
-        str(fp32_path),
-        str(output_path),
-        per_channel=True,
-        reduce_range=reduce_range,
-        weight_type=QuantType.QInt8,
-        op_types_to_quantize=["Gemm", "MatMul"],
-        use_external_data_format=True,
-    )
+    # ORT stages a model copy larger than /tmp in the isolated export worker.
+    previous = tempfile.tempdir
+    try:
+        tempfile.tempdir = str(output_path.parent)
+        quantize_dynamic(
+            str(fp32_path),
+            str(output_path),
+            per_channel=True,
+            reduce_range=reduce_range,
+            weight_type=QuantType.QInt8,
+            op_types_to_quantize=["Gemm", "MatMul"],
+            use_external_data_format=True,
+        )
+    finally:
+        tempfile.tempdir = previous
 
 
 def _validate_session(model_path: Path, ort_module: Any) -> None:

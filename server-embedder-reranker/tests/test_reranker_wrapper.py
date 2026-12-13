@@ -1573,6 +1573,38 @@ class RerankerWrapperTests(unittest.TestCase):
         self.assertIn("<Query>: query", wrapper.tokenizer.encoded[0])
         self.assertIn("<Document>: passage", wrapper.tokenizer.encoded[0])
 
+    def test_qwen_cpu_projects_only_no_and_yes_and_recovers_from_ort_failure(self):
+        import torch
+
+        module = load_server({"EMBEDDER_PROFILE": "advanced"})
+        wrapper = module.reranker
+        hidden = torch.tensor([[[8.0, 9.0], [2.0, 3.0]], [[0.0, 0.0], [1.0, 4.0]]])
+        weights = torch.tensor([[2.0, 1.0], [1.0, 2.0], [3.0, 5.0]])
+        wrapper.model.base_model = lambda **kw: types.SimpleNamespace(
+            last_hidden_state=hidden
+        )
+        wrapper.binary_head = weights[[2, 0]]
+        expected = (hidden[:, -1] @ weights.T)[:, [2, 0]]
+        with patch.object(module, "torch", torch):
+            wrapper.ort_session = types.SimpleNamespace(
+                run=lambda data: hidden[:, -1].numpy()
+            )
+            self.assertTrue(torch.equal(wrapper._qwen_binary_logits({}), expected))
+
+            def failed(data):
+                raise RuntimeError("bad graph")
+
+            wrapper.ort_session.run = failed
+            with patch.dict(os.environ, {"QWEN_RERANK_RUNTIME": "onnx-int8"}):
+                with self.assertRaisesRegex(RuntimeError, "bad graph"):
+                    wrapper._qwen_binary_logits({})
+            with (
+                patch.dict(os.environ, {"QWEN_RERANK_RUNTIME": ""}),
+                self.assertLogs(level="ERROR"),
+            ):
+                self.assertTrue(torch.equal(wrapper._qwen_binary_logits({}), expected))
+            self.assertIsNone(wrapper.ort_session)
+
     def test_score_qwen_requests_only_the_last_position_logits(self):
         module = load_server({"EMBEDDER_PROFILE": "advanced"})
         reranker = module.reranker

@@ -1026,10 +1026,16 @@ def test_basic_cpu_budget_is_scoped_and_respects_overrides():
     assert plan.environment["SMART_EMBEDDER_NATIVE_THREADS"] == "8"
     custom = gpu_plan({"BASIC_CPU_LIMIT": "6"}, hardware="cpu")
     assert custom.environment["STACK_EMBEDDER_CPU_QUOTA"] == "6"
-    for plan in (
-        gpu_plan(),
-        gpu_plan({"SMART_EMBEDDER_PROFILE": "advanced"}, hardware="cpu"),
-    ):
-        assert "STACK_EMBEDDER_CPU_QUOTA" not in plan.environment
+    advanced = gpu_plan(
+        {
+            "SMART_EMBEDDER_PROFILE": "advanced",
+            "ADVANCED_CPU_LIMIT": "6",
+            "BASIC_CPU_LIMIT": "4",
+        },
+        hardware="cpu",
+    )
+    assert advanced.environment["STACK_EMBEDDER_CPU_QUOTA"] == "6"
+    assert advanced.environment["SMART_EMBEDDER_NATIVE_THREADS"] == "6"
+    assert "STACK_EMBEDDER_CPU_QUOTA" not in gpu_plan().environment
     with pytest.raises(ConfigurationError, match="BASIC_CPU_LIMIT"):
         gpu_plan({"BASIC_CPU_LIMIT": "-1"}, hardware="cpu")

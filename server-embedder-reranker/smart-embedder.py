@@ -1954,6 +1954,22 @@ def _split_chunk(chunk: dict) -> tuple:
     )
 
 
+def _qwen_cpu_session(model_path, runtime, tokenizer, *, cache_root=None):
+    """Run a pinned Qwen backbone with the calibrated CPU thread policy."""
+    cpu = ADVANCED_AUTOTUNE_FINGERPRINT.get("hardware", {}).get("cpu", {})
+    return QwenDenseOnnxSession(
+        snapshot_path=str(model_path),
+        runtime=runtime,
+        tokenizer=tokenizer,
+        torch_module=torch,
+        threads=_cpu_threads,
+        inter_op_threads=_cpu_interop_threads,
+        spin_policy=ADVANCED_CPU_SPIN_POLICY,
+        instruction_sets=tuple(cpu.get("instruction_sets", ())),
+        cache_root=cache_root,
+    )
+
+
 def _torch_dtype_for_precision(precision: str):
     if precision == "fp16":
         return getattr(torch, "float16", None)
@@ -2077,20 +2093,8 @@ class QwenDenseEmbeddingBackend:
                 raise RuntimeError(
                     "Qwen ORT runtime requires a cached local model snapshot"
                 )
-            instruction_sets = tuple(
-                ADVANCED_AUTOTUNE_FINGERPRINT.get("hardware", {})
-                .get("cpu", {})
-                .get("instruction_sets", ())
-            )
-            self.ort_session = QwenDenseOnnxSession(
-                snapshot_path=str(model_path),
-                runtime=ADVANCED_DENSE_RUNTIME,
-                tokenizer=self.tokenizer,
-                torch_module=torch,
-                threads=_cpu_threads,
-                inter_op_threads=_cpu_interop_threads,
-                spin_policy=ADVANCED_CPU_SPIN_POLICY,
-                instruction_sets=instruction_sets,
+            self.ort_session = _qwen_cpu_session(
+                model_path, ADVANCED_DENSE_RUNTIME, self.tokenizer
             )
             self.model = None
             logging.info(
@@ -3591,6 +3595,7 @@ class RerankerWrapper:
         # Both model paths share this pool. A separate async lock serializes
         # preparation and scoring for this reranker instance across its lanes.
         self.executor = GPU_EXECUTOR
+        self.ort_session = None
         self._score_fn: Callable[..., List[float]]
 
         if self.model_name == QWEN_RERANKER_MODEL:
@@ -3634,11 +3639,12 @@ class RerankerWrapper:
         logging.info("Reranker ready.")
 
     def _init_qwen(self) -> None:
-        if ADVANCED_RERANK_RUNTIME != "torch":
+        self.binary_head = None
+        if ADVANCED_RERANK_RUNTIME != "torch" and (
+            has_cuda or ADVANCED_RERANK_RUNTIME not in {"onnx-fp32", "onnx-int8"}
+        ):
             raise RuntimeError(
-                "Qwen reranker runtime "
-                f"{ADVANCED_RERANK_RUNTIME!r} is unavailable without a validated "
-                "cached export; refusing to silently execute Torch"
+                f"Unsupported Qwen reranker runtime {ADVANCED_RERANK_RUNTIME}"
             )
         logging.info(f"Initializing Qwen reranker '{self.model_name}' on '{device}'")
         model_path = _cache_first_model_path(self.model_name)
@@ -3684,6 +3690,30 @@ class RerankerWrapper:
         self.suffix_tokens = self.tokenizer.encode(
             QWEN_RERANKER_SUFFIX, add_special_tokens=False
         )
+        if (
+            not has_cuda
+            and not ADVANCED_RERANK_TORCH_COMPILE
+            and hasattr(self.model, "lm_head")
+        ):
+            # Only these two vocabulary rows contribute to the binary softmax.
+            self.binary_head = self.model.lm_head.weight.detach()[
+                [self.token_false_id, self.token_true_id]
+            ]
+        if ADVANCED_RERANK_RUNTIME != "torch":
+            if self.binary_head is None or model_path == self.model_name:
+                raise RuntimeError("Qwen reranking requires a local uncompiled model")
+            root = os.getenv("SMART_EMBEDDER_ADVANCED_ONNX_CACHE") or (
+                Path(os.getenv("HF_HOME", "/app/model_cache")) / "autotune" / "onnx"
+            )
+            try:
+                self.ort_session = _qwen_cpu_session(
+                    model_path,
+                    ADVANCED_RERANK_RUNTIME,
+                    self.tokenizer,
+                    cache_root=Path(root) / "reranker",
+                )
+            except Exception:
+                self._fallback_qwen()
         self._score_fn = self._score_qwen
 
         if has_cuda:
@@ -4154,6 +4184,23 @@ class RerankerWrapper:
             vocab_size, vram_budget.dtype_size_bytes(ADVANCED_RERANK_PRECISION)
         )
 
+    def _fallback_qwen(self):
+        # A forced backend (including calibration probes) must report failures.
+        if _has_env_override("QWEN_RERANK_RUNTIME"):
+            raise
+        logging.exception("Qwen reranker ONNX unavailable, using PyTorch")
+        self.ort_session = None
+
+    def _qwen_binary_logits(self, inputs):
+        if self.ort_session is not None:
+            try:
+                hidden = torch.from_numpy(self.ort_session.run(inputs))
+                return hidden @ self.binary_head.float().T
+            except Exception:
+                self._fallback_qwen()
+        hidden = self.model.base_model(**inputs, use_cache=False).last_hidden_state
+        return hidden[:, -1, :] @ self.binary_head.T
+
     def _forward_qwen_chunk(self, chunk: dict) -> list:
         """Score one padded chunk and return CPU-side probabilities.
 
@@ -4172,20 +4219,20 @@ class RerankerWrapper:
 
         forward_timer = start_advanced_device_phase()
         with torch.inference_mode():
-            # logits_to_keep=1 restricts the LM head to the final position.
-            # The default (0) means "all positions" and makes the head
-            # allocate [B, S, vocab] only for this code to keep the last
-            # row. The tokenizer pads left (see __init__), so the final
-            # position is always a real token and the result is identical.
-            logits = self.model(**inputs, use_cache=False, logits_to_keep=1).logits[
-                :, -1, :
-            ]
+            if self.binary_head is not None:
+                binary = self._qwen_binary_logits(inputs)
+            else:
+                # Left padding makes the final position a real token.
+                logits = self.model(**inputs, use_cache=False, logits_to_keep=1).logits[
+                    :, -1, :
+                ]
+                binary = torch.stack(
+                    [logits[:, self.token_false_id], logits[:, self.token_true_id]],
+                    dim=1,
+                )
         stop_advanced_device_phase(forward_timer)
 
         postprocess_timer = start_advanced_device_phase()
-        true_vec = logits[:, self.token_true_id]
-        false_vec = logits[:, self.token_false_id]
-        binary = torch.stack([false_vec, true_vec], dim=1)
         probs = torch.nn.functional.log_softmax(binary, dim=1)
         probabilities = probs[:, 1].exp().detach()
         stop_advanced_device_phase(postprocess_timer)
@@ -4345,7 +4392,7 @@ class RequestProcessor:
                     option_groups[options_key].append((req_id, req_data, enqueued_at))
 
                 groups = option_groups.items()
-                if not has_cuda and ACTIVE_PROFILE["profile"] == EMBEDDER_PROFILE_BASIC:
+                if not has_cuda:
                     # Prioritize queries only within this finite scheduling window.
                     groups = sorted(groups, key=lambda group: group[0][-1] != "query")
                 for options_key, group_requests in groups:
@@ -5023,7 +5070,9 @@ def _advanced_effective_config() -> Dict[str, Any]:
         "cpu_affinity_cpus": ADVANCED_EFFECTIVE_CPU_AFFINITY,
         "allow_cpu_oversubscription": ADVANCED_CPU_ALLOW_OVERSUBSCRIPTION,
         "reranker_model": reranker.model_name,
-        "reranker_runtime": ADVANCED_RERANK_RUNTIME,
+        "reranker_runtime": (
+            ADVANCED_RERANK_RUNTIME if reranker.ort_session is not None else "torch"
+        ),
         "reranker_precision": ADVANCED_RERANK_PRECISION,
         "reranker_attention": _model_attention(getattr(reranker, "model", None)),
         "reranker_torch_compile": ADVANCED_RERANK_TORCH_COMPILE,

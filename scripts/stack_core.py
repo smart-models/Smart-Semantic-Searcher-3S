@@ -1119,11 +1119,12 @@ def build_plan(
     # canonical value on PowerShell and on bash, whatever the casing in the
     # process environment or in .env.
     plan.environment["SMART_EMBEDDER_PROFILE"] = settings.embedder_profile
-    if settings.hardware == "cpu" and settings.embedder_profile == "basic":
-        limit = environment.get("BASIC_CPU_LIMIT", "").strip()
+    if settings.hardware == "cpu":
+        limit_name = f"{settings.embedder_profile.upper()}_CPU_LIMIT"
+        limit = environment.get(limit_name, "").strip()
         if limit and not re.fullmatch(r"[1-9][0-9]{0,3}", limit):
             raise ConfigurationError(
-                "BASIC_CPU_LIMIT must be a positive integer (1-9999)."
+                f"{limit_name} must be a positive integer (1-9999)."
             )
         budget = limit or str(min(host_cpus, 8))
         plan.environment["STACK_EMBEDDER_CPU_QUOTA"] = budget

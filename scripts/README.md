@@ -281,11 +281,11 @@ that flag. A model change can make existing collections incompatible; see the
 
 ### Startup calibration and console controls
 
-For BASIC CPU, `BASIC_CPU_LIMIT` caps both calibration and serving. Leaving
-it empty uses up to eight logical CPUs on the launcher host. Set it explicitly
-when the Docker daemon has a smaller allocation. An explicit
+For CPU deployments, `BASIC_CPU_LIMIT` and `ADVANCED_CPU_LIMIT` cap calibration
+and serving for their respective profiles. An empty value uses up to eight
+logical CPUs on the launcher host. Set the relevant limit explicitly when
+the Docker daemon has a smaller allocation. An explicit
 `SMART_EMBEDDER_NATIVE_THREADS` takes precedence for native thread pools.
-
 
 `--autotune` / `-Autotune` selects `off`, `quick` or `full` for preparation and
 serving. `full` can reuse a compatible full profile; selecting it alone does not

@@ -619,6 +619,7 @@ Python, while `BGE_*`, `QWEN_*` and `MILCO_*` keep their names end to end.
 | `BGE_TORCH_COMPILE` | `auto` | Measure eager versus compiled execution, or use `on`/`off` as an explicit override |
 | `BGE_TORCH_COMPILE_MODE` | `default` | PyTorch Inductor compile mode |
 | `BGE_RERANK_MAX_LENGTH` | `8192` | Query+passage limit; BAAI recommends 1024 for practical use |
+| `ADVANCED_CPU_LIMIT` | empty | Launcher ceiling for ADVANCED CPU preparation and serving. Defaults to the smaller of eight and the host logical CPU count. |
 | `BASIC_CPU_LIMIT` | empty | Launcher ceiling for BASIC CPU preparation and serving. Defaults to the smaller of eight and the host logical CPU count. |
 | `BGE_RERANK_BATCH_SIZE` | CPU calibrated, otherwise `min(batch_size, 32)` | Reranker microbatch limit |
 
@@ -1096,6 +1097,22 @@ CPU Compose profile therefore defaults `QWEN_EMBED_CPU_MAX_LENGTH` to 2,048;
 raising it is supported, but changes the fingerprint and requires a fresh
 memory audit.
 
+On ADVANCED CPU the launcher sets matching init and serving quotas. Set
+`ADVANCED_CPU_LIMIT=4` to restore the previous quota. Quick mode includes a
+128-token mixed baseline and tests the assigned thread count early when
+the quota exceeds four. Within a collected group of embedding requests,
+queries precede documents. Work already in progress finishes normally.
+
+CPU reranking projects the last hidden state onto the two vocabulary rows
+for `no` and `yes`. Full calibration benchmarks short requests of four pairs
+and compares PyTorch with FP32 and dynamic INT8 ONNX backbones. Each uses
+the reranker snapshot and the same binary scoring head. The graph cache
+under `SMART_EMBEDDER_ADVANCED_ONNX_CACHE/reranker` is separate from the
+embedding model's cache. The existing ranking, latency and memory checks
+govern promotion. PyTorch remains resident for fallback if a calibrated
+graph fails. Explicit `QWEN_RERANK_RUNTIME` overrides and benchmark workers
+report failures so that a Torch timing cannot be recorded as ONNX.
+
 MILCO is a true learned sparse lexical backend. Its primary view projects
 different languages into one shared English lexical space. With the default
 `MILCO_SOURCE_VIEW=true`, LexEcho also emits source-language token indices so
@@ -1106,6 +1123,8 @@ pivot mapping or LexEcho semantics.** The projection is exact and processed in
 bounded token chunks (`MILCO_PROJECTION_CHUNK_TOKENS`, default 128) so the
 8,192-token sparse limit stays practical without vocabulary-wide sequence
 materialization.
+On CPU each chunk reuses its logits buffer for masking and reduces only
+the maximum weights. The English and source views keep their original IDs.
 
 | Variable | Values / default | Purpose |
 |---|---|---|

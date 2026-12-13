@@ -85,8 +85,13 @@ def memory_bounded_milco_forward(
     for start in range(0, sequence_length, projection_chunk_tokens):
         end = min(sequence_length, start + projection_chunk_tokens)
         logits = model.mlm_head(hidden_states_e[:, start:end, :])
-        logits = logits * attention_mask[:, start:end].unsqueeze(-1)
-        chunk_max = logits.max(dim=1).values
+        mask = attention_mask[:, start:end].unsqueeze(-1)
+        if logits.device.type == "cpu":
+            # Avoid a second vocabulary tensor and unused argmax indices.
+            chunk_max = logits.mul_(mask).amax(dim=1)
+        else:
+            chunk_max = (logits * mask).max(dim=1).values
+        del logits
         pivot_max = (
             chunk_max if pivot_max is None else torch.maximum(pivot_max, chunk_max)
         )

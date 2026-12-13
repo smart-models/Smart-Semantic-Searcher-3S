@@ -123,6 +123,17 @@ class SearchSpaceTests(unittest.TestCase):
         self.assertEqual(max(server["dense"]["batch"]), 32)
         self.assertEqual(laptop["dense"]["torch_compile"], ["off"])
 
+    def test_quick_cpu_measures_assigned_budget_against_mixed_baseline(self):
+        current = fingerprint("cpu")
+        current["hardware"]["cpu"]["effective_cpu_count"] = 8
+        config = schema.AdvancedAutotuneConfig.from_env({}, device_kind="cpu")
+        baseline = runner.baseline_candidate(current, config)
+        self.assertIn("mixed", baseline["target_backends"])
+        self.assertEqual(baseline["backend_token_lengths"]["mixed"], [128])
+        specs = runner.tuning_candidate_specs(current, config)
+        self.assertEqual(specs[0]["name"], "cpu-intra-op-8")
+        self.assertIn("mixed", specs[0]["target_backends"])
+
     def test_full_cpu_exposes_runtime_candidates_and_effective_threads(self):
         space = runner.advanced_search_space(fingerprint("cpu"), "full")
 
@@ -210,6 +221,19 @@ class SearchSpaceTests(unittest.TestCase):
         self.assertLess(
             names.index("cpu-dense-onnx-int8"),
             names.index("dense-geometric-batch-2"),
+        )
+        rerank = next(
+            item for item in specs if item["name"] == "cpu-reranker-onnx-int8"
+        )
+        self.assertNotIn("unavailable_reason", rerank)
+        self.assertEqual(rerank["changes"]["reranker"]["runtime"], "onnx-int8")
+        self.assertIn("reranker-geometric-batch-4", names)
+        baseline = runner.baseline_candidate(current, config)
+        self.assertEqual(baseline["benchmark_batches"]["reranker"]["128"], 4)
+        current["models"]["reranker"]["cached"] = False
+        self.assertEqual(
+            runner.advanced_search_space(current, "full")["reranker"]["runtime"],
+            ["torch"],
         )
         sparse_onnx = next(
             item for item in specs if item["name"] == "cpu-sparse-onnx-fp32"

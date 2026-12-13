@@ -60,15 +60,16 @@ def _supports_bf16(fingerprint: Mapping[str, Any]) -> bool:
     return bool({"avx512_bf16", "amx_bf16", "bf16"} & instruction_sets)
 
 
-def _cpu_onnx_availability(fingerprint: Mapping[str, Any]) -> tuple[bool, str]:
+def _cpu_onnx_availability(
+    fingerprint: Mapping[str, Any], backend: str = "dense"
+) -> tuple[bool, str]:
     software = fingerprint.get("software", {})
     required = ("onnx", "onnxscript", "onnxruntime")
     missing = [name for name in required if not software.get(name)]
     if missing:
         return False, "missing CPU export/runtime packages: " + ", ".join(missing)
-    dense = fingerprint.get("models", {}).get("dense", {})
-    if not dense.get("cached"):
-        return False, "Qwen3 dense snapshot is not cached"
+    if not fingerprint.get("models", {}).get(backend, {}).get("cached"):
+        return False, f"Qwen3 {backend} snapshot is not cached"
     return True, "local Qwen3 export is generated and validated on first use"
 
 
@@ -116,6 +117,7 @@ def advanced_search_space(fingerprint: Mapping[str, Any], mode: str) -> dict:
     cpu = fingerprint.get("hardware", {}).get("cpu", {})
     effective = max(1, int(cpu.get("effective_cpu_count") or 1))
     threads = {1, min(2, effective), min(4, effective), effective}
+    threads.update(n for n in (6, 8, 12, 16) if n < effective)
     if full and cpu.get("smt_active"):
         threads.add(effective * 2)
     inter_op_threads = {1}
@@ -185,7 +187,12 @@ def advanced_search_space(fingerprint: Mapping[str, Any], mode: str) -> dict:
             "oversubscription": bool(full and cpu.get("smt_active")),
         },
         "reranker": {
-            "runtime": ["torch"],
+            "runtime": ["torch"]
+            + (
+                ["onnx-fp32", "onnx-int8"]
+                if full and _cpu_onnx_availability(fingerprint, "reranker")[0]
+                else []
+            ),
             "precision": precisions,
             "threads": sorted(threads),
             "batch": [1, 2, 4],
@@ -274,12 +281,12 @@ def baseline_candidate(
             backend: {str(length): (2 if length <= 512 else 1) for length in lengths}
             for backend in ("dense", "sparse", "hybrid", "reranker", "mixed")
         }
+    if device_kind == "cpu" and config.mode == "full":
+        batches["reranker"]["128"] = 4
     repeats = 2 if config.mode == "quick" else 3
     if device_kind == "cpu":
         repeats = 1 if config.mode == "quick" else 2
-    target_backends = ["dense", "sparse", "hybrid", "reranker"]
-    if device_kind == "cuda" or config.mode == "full":
-        target_backends.append("mixed")
+    target_backends = ["dense", "sparse", "hybrid", "reranker", "mixed"]
     candidate = {
         "name": "co-resident-safe-baseline",
         "selected": safe_advanced_defaults(_device_kind(fingerprint)),
@@ -288,18 +295,11 @@ def baseline_candidate(
         "benchmark_batches": batches,
         "target_backends": target_backends,
     }
-    if "mixed" in target_backends:
-        candidate["backend_token_lengths"] = {
-            "mixed": (
-                [
-                    length
-                    for length in ((128, 8192) if config.mode == "full" else (128,))
-                    if length in lengths
-                ]
-                if device_kind == "cuda"
-                else [128]
-            )
-        }
+    candidate["backend_token_lengths"] = {
+        "mixed": [128, 8192]
+        if device_kind == "cuda" and config.mode == "full"
+        else [128]
+    }
     if device_kind == "cuda":
         candidate["target_backends"].append("requests")
         candidate.setdefault("backend_token_lengths", {})["requests"] = [128]
@@ -459,7 +459,9 @@ def tuning_candidate_specs(
         effective = max(1, int(cpu.get("effective_cpu_count") or 1))
         safe_threads = min(4, effective)
         cpu_space = advanced_search_space(fingerprint, config.mode)
-        for threads in cpu_space["dense"]["threads"]:
+        # Test the assigned quota before slower single-thread probes.
+        thread_counts = cpu_space["dense"]["threads"]
+        for threads in sorted(thread_counts, key=lambda n: (n > effective, -n)):
             if threads == safe_threads:
                 continue
             oversubscribed = threads > effective
@@ -475,6 +477,7 @@ def tuning_candidate_specs(
                         "sparse",
                         "hybrid",
                         "reranker",
+                        "mixed",
                     ],
                     "changes": {
                         "schedule": {
@@ -617,18 +620,11 @@ def tuning_candidate_specs(
                     "changes": {"dense": {"runtime": "openvino"}},
                 }
             )
-            # These entries make the Step 9 runtime audit explicit.  MILCO's
-            # English-pivot + LexEcho COO projection and the Qwen reranker do
-            # not yet have a separately validated ORT serving path.  Keeping
-            # them as unavailable candidates is safer than silently timing the
-            # Torch implementation under an ONNX label.
             sparse_ort_reason = (
                 "no validated ONNX export preserves MILCO English-pivot "
                 "lexical COO and LexEcho source_view semantics"
             )
-            reranker_ort_reason = (
-                "no validated ONNX export is shipped for the Qwen3 reranker"
-            )
+            available, reason = _cpu_onnx_availability(fingerprint, "reranker")
             for runtime in ("onnx-fp32", "onnx-int8"):
                 specs.extend(
                     [
@@ -641,8 +637,14 @@ def tuning_candidate_specs(
                         {
                             "name": f"cpu-reranker-{runtime}",
                             "target_backends": ["reranker"],
-                            "unavailable_reason": reranker_ort_reason,
-                            "changes": {"reranker": {"runtime": runtime}},
+                            **({} if available else {"unavailable_reason": reason}),
+                            "changes": {
+                                "reranker": {
+                                    "runtime": runtime,
+                                    "precision": "fp32",
+                                    "torch_compile": False,
+                                }
+                            },
                         },
                     ]
                 )
@@ -666,7 +668,7 @@ def tuning_candidate_specs(
                 {
                     "name": "reranker-eager",
                     "target_backends": ["reranker"],
-                    "changes": {"reranker": {"attention": "eager"}},
+                    "changes": {"reranker": {"attention": "eager", "runtime": "torch"}},
                 },
             ]
         )
@@ -731,6 +733,7 @@ def tuning_candidate_specs(
                     "target_backends": ["reranker"],
                     "changes": {
                         "reranker": {
+                            "runtime": "torch",
                             "torch_compile": True,
                             "torch_compile_mode": "default",
                         }
@@ -766,6 +769,7 @@ def tuning_candidate_specs(
                     "target_backends": ["reranker"],
                     "changes": {
                         "reranker": {
+                            "runtime": "torch",
                             "torch_compile": True,
                             "torch_compile_mode": "reduce-overhead",
                         }
@@ -803,6 +807,8 @@ def tuning_candidate_specs(
         dense_batches = {128: 2, 512: 2, 1024: 1, 2048: 1, 8192: 1}
         sparse_batches = dict(dense_batches)
         rerank_batches = dict(dense_batches)
+        if config.mode == "full":
+            rerank_batches[128] = 4
     token_cap = _batch_token_cap(fingerprint)
     dense_policy = _bucket_policy(dense_max, dense_batches, max_batch_tokens=token_cap)
     sparse_policy = _bucket_policy(
@@ -907,7 +913,11 @@ def tuning_candidate_specs(
                 },
             },
         ]
-    specs[0:0] = batch_specs
+    if device == "cpu" and config.mode == "quick" and effective > safe_threads:
+        # Keep a reference for mixed latency before expanding batch sizes.
+        specs[1:1] = batch_specs
+    else:
+        specs[0:0] = batch_specs
     if device == "cuda":
         specs.insert(
             len(batch_specs),

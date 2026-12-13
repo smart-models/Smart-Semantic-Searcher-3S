@@ -80,7 +80,14 @@ class TestRequestProcessorLifecycle(unittest.IsolatedAsyncioTestCase):
                 self.fail("processor did not reach the expected state")
             await asyncio.sleep(0)
 
+    async def test_advanced_cpu_query_precedes_ingest_in_same_window(self):
+        self.server.ACTIVE_PROFILE["profile"] = "advanced"
+        await self.assert_query_precedes_ingest()
+
     async def test_basic_cpu_query_precedes_ingest_in_same_window(self):
+        await self.assert_query_precedes_ingest()
+
+    async def assert_query_precedes_ingest(self):
         self.processor.queue = asyncio.Queue(maxsize=4)
         self.processor.accumulation_timeout = 1
         self.backend.release.set()

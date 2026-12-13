@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -126,6 +126,24 @@ class QwenOnnxArtifactTests(unittest.TestCase):
             regenerated = backend.ensure_qwen_dense_onnx_artifact(**kwargs)
             self.assertEqual(regenerated.read_bytes(), b"valid-onnx")
             self.assertEqual(len(calls), 2)
+
+    def test_int8_stages_model_in_export_directory_and_restores_tempdir(self):
+        quantization = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            previous = tempfile.tempdir
+
+            def fail_export(*args, **kwargs):
+                self.assertEqual(Path(tempfile.gettempdir()), root)
+                raise RuntimeError("export failed")
+
+            quantization.quantize_dynamic.side_effect = fail_export
+            with patch.dict(sys.modules, {"onnxruntime.quantization": quantization}):
+                with self.assertRaisesRegex(RuntimeError, "export failed"):
+                    backend._default_int8_quantizer(
+                        root / "fp32.onnx", root / "int8.onnx", reduce_range=False
+                    )
+            self.assertEqual(tempfile.tempdir, previous)
 
     def test_dynamic_int8_builds_from_valid_fp32_and_uses_cache(self):
         with tempfile.TemporaryDirectory() as directory:
