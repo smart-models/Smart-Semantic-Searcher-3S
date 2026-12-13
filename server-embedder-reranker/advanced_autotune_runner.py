@@ -40,7 +40,7 @@ from advanced_autotune_quality import (
 )
 from basic_autotune import IsolatedResult, parse_bool, run_isolated
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 
 
 def _device_kind(fingerprint: Mapping[str, Any]) -> str:

@@ -17,7 +17,7 @@ from typing import Mapping, Optional
 from advanced_autotune import AdvancedAutotuneConfig
 from basic_autotune import AutotuneConfig, ProfileLock
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 BGE_MODEL = "BAAI/bge-m3"
 BASIC_PROFILE = "basic"
 ADVANCED_PROFILE = "advanced"

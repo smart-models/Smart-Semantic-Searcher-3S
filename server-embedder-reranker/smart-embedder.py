@@ -143,7 +143,7 @@ device = "cuda" if has_cuda else "cpu"
 available_gpus = torch.cuda.device_count() if has_cuda else 0
 
 # Application version and device-aware display name (Swagger title, /metrics info).
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 APP_NAME = f"Smart Embedder {'GPU' if has_cuda else 'CPU'}"
 
 # Calibration is always executed by a separate pre-start process. The serving

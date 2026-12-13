@@ -817,7 +817,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--simulate", choices=("cpu", "gpu", "rtx5080", "rtx5090"))
-    parser.add_argument("--app-version", default="1.2.0")
+    parser.add_argument("--app-version", default="1.3.0")
     parser.add_argument("--model-revision", default=BGE_MODEL)
     return parser.parse_args(argv)
 

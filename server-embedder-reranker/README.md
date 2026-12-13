@@ -1,6 +1,6 @@
 # server-embedder-reranker (Smart Embedder) — the self-hosted embedding and reranking service
 
-![Version 1.2.0](https://img.shields.io/badge/Version-1.2.0-blue)
+![Version 1.3.0](https://img.shields.io/badge/Version-1.3.0-blue)
 ![GPU Accelerated](https://img.shields.io/badge/GPU-Accelerated-green)
 ![CPU Support](https://img.shields.io/badge/CPU-Supported-lightgrey)
 ![CUDA 12.6](https://img.shields.io/badge/CUDA-12.6-76B900?logo=nvidia&logoColor=white)
@@ -382,7 +382,7 @@ curl "http://127.0.0.1:8010/health"
 
 ```json
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "profile": "advanced",
   "model": null,
   "dense_embedding_model": "Qwen/Qwen3-Embedding-0.6B",

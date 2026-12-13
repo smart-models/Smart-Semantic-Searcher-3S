@@ -956,7 +956,7 @@ class RerankerWrapperTests(unittest.TestCase):
             with patch.object(autotune, "detect_cpu", return_value=detected_cpu):
                 fingerprint = autotune.build_fingerprint(
                     torch_module=FakeTorchModule(),
-                    app_version="1.2.0",
+                    app_version="1.3.0",
                     model_revision=pinned_model_id("BAAI/bge-m3"),
                     artifact_digest=autotune.source_artifact_digest(),
                 )
@@ -1000,7 +1000,7 @@ class RerankerWrapperTests(unittest.TestCase):
             profile_path = Path(temporary) / "profile.json"
             fingerprint = autotune.build_fingerprint(
                 torch_module=FakeTorchModule(),
-                app_version="1.2.0",
+                app_version="1.3.0",
                 model_revision=pinned_model_id("BAAI/bge-m3"),
                 artifact_digest=autotune.source_artifact_digest(),
             )
@@ -1038,7 +1038,7 @@ class RerankerWrapperTests(unittest.TestCase):
             profile_path = Path(temporary) / "profile.json"
             fingerprint = autotune.build_fingerprint(
                 torch_module=FakeTorchModule(),
-                app_version="1.2.0",
+                app_version="1.3.0",
                 model_revision=pinned_model_id("BAAI/bge-m3"),
                 artifact_digest=autotune.source_artifact_digest(),
             )
@@ -1894,9 +1894,9 @@ class RerankerWrapperTests(unittest.TestCase):
     def test_health_exposes_selected_models(self):
         module = load_server({"EMBEDDER_PROFILE": "advanced"})
         health = asyncio.run(module.health_check())
-        self.assertEqual(module.APP_VERSION, "1.2.0")
-        self.assertEqual(module.app.version, "1.2.0")
-        self.assertEqual(health["version"], "1.2.0")
+        self.assertEqual(module.APP_VERSION, "1.3.0")
+        self.assertEqual(module.app.version, "1.3.0")
+        self.assertEqual(health["version"], "1.3.0")
         self.assertEqual(
             health["dense_embedding_model"], module.QWEN_DENSE_EMBEDDING_MODEL
         )
