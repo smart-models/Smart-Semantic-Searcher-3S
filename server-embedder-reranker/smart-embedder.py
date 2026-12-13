@@ -1313,7 +1313,7 @@ MILCO_MAX_BATCH_TOKENS = max(
 )
 MILCO_PROJECTION_CHUNK_TOKENS = _env_int_range(
     "MILCO_PROJECTION_CHUNK_TOKENS",
-    128,
+    _advanced_int("sparse", "projection_chunk_tokens", 128) if has_cuda else 128,
     min_value=1,
     max_value=8192,
 )
@@ -2515,9 +2515,8 @@ class MilcoSparseBackend:
             idx = reps.indices()
             stop_advanced_device_phase(postprocess_timer)
             transfer_timer = start_advanced_device_phase()
-            rows_cpu = idx[0].cpu()
-            cols_cpu = idx[1].cpu()
-            vals_cpu = reps.values().float().cpu()
+            indices_cpu = idx.to("cpu", non_blocking=has_cuda)
+            vals_cpu = reps.values().float().to("cpu", non_blocking=has_cuda)
             stop_advanced_device_phase(transfer_timer)
             observe_advanced_device_phase("milco_sparse", "forward", forward_timer)
             observe_advanced_device_phase(
@@ -2527,8 +2526,8 @@ class MilcoSparseBackend:
                 "milco_sparse", "device_to_host", transfer_timer
             )
             phase_started_at = time.monotonic()
-            rows = rows_cpu.tolist()
-            cols = cols_cpu.tolist()
+            # The transfer event above has completed before host access.
+            rows, cols = indices_cpu.tolist()
             vals = vals_cpu.tolist()
             weights = _milco_rows_to_lexical_weights(
                 rows, cols, vals, reps.shape[0], MILCO_TOP_K
@@ -3702,7 +3701,12 @@ class RerankerWrapper:
             QWEN_RERANKER_SUFFIX, add_special_tokens=False
         )
         if (
-            not has_cuda
+            (
+                not has_cuda
+                or _advanced_bool(
+                    "QWEN_RERANK_BINARY_HEAD", "reranker", "binary_head", False
+                )
+            )
             and not ADVANCED_RERANK_TORCH_COMPILE
             and hasattr(self.model, "lm_head")
         ):
@@ -4417,10 +4421,10 @@ class RequestProcessor:
                         option_groups[options_key] = []
                     option_groups[options_key].append((req_id, req_data, enqueued_at))
 
-                groups = option_groups.items()
-                if not has_cuda or ACTIVE_PROFILE["profile"] == EMBEDDER_PROFILE_BASIC:
-                    # Prioritize queries only within this finite scheduling window.
-                    groups = sorted(groups, key=lambda group: group[0][-1] != "query")
+                # All groups from this window finish before another window is opened.
+                groups = sorted(
+                    option_groups.items(), key=lambda group: group[0][-1] != "query"
+                )
                 for options_key, group_requests in groups:
                     group_requests = [
                         item
@@ -5102,6 +5106,7 @@ def _advanced_effective_config() -> Dict[str, Any]:
         "reranker_precision": ADVANCED_RERANK_PRECISION,
         "reranker_attention": _model_attention(getattr(reranker, "model", None)),
         "reranker_torch_compile": ADVANCED_RERANK_TORCH_COMPILE,
+        "reranker_binary_head": getattr(reranker, "binary_head", None) is not None,
         "reranker_batch_size": QWEN_RERANK_BATCH_SIZE,
         "reranker_batch_policy": QWEN_RERANK_BATCH_POLICY,
         "reranker_max_batch_tokens_policy": (QWEN_RERANK_MAX_BATCH_TOKENS_POLICY),

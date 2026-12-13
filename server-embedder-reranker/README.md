@@ -638,7 +638,8 @@ Python, while `BGE_*`, `QWEN_*` and `MILCO_*` keep their names end to end.
 | `MILCO_MAX_LENGTH` | `8192` | Sparse input token limit |
 | `MILCO_BATCH_SIZE` | `min(batch_size, 32)` | Sparse microbatch limit |
 | `MILCO_MAX_BATCH_TOKENS` | `8192` | Sparse padded-token bound per microbatch |
-| `MILCO_PROJECTION_CHUNK_TOKENS` | `128` | Exact memory-bounded lexical projection chunk |
+| `MILCO_PROJECTION_CHUNK_TOKENS` | GPU profile decision, otherwise `128` | Pin a token count to override projection tuning |
+| `QWEN_RERANK_BINARY_HEAD` | GPU profile decision | Eager CUDA reranking can project the last hidden state directly onto the two scoring tokens |
 | `MILCO_SOURCE_VIEW` | `true` | Add LexEcho source-language tokens to the shared English view |
 | `MILCO_TOP_K` | `0` | Optional per-vector sparse pruning; `0` keeps all non-zero weights |
 | `MILCO_RUNTIME`, `MILCO_PRECISION`, `MILCO_COMPUTE_PRECISION` | profile decision | Sparse runtime, storage precision, and compute precision overrides |
@@ -1083,11 +1084,17 @@ GPU is still busy.
 
 On CUDA the baseline also measures real request traffic through a fresh copy
 of the serving request processor: 128-token, single-sentence dense and sparse
-requests from one client and from 32 concurrent clients. The
-`schedule-queue-batch-32` candidate lets that processor combine up to 32 queued
-requests into one model call, waiting at most 10 ms for more to arrive. It is
-promoted only when those scenarios gain throughput and the P95 gate still
-holds, including for the lone client that pays the flush wait.
+requests from one client and from 32 concurrent clients. Full mode also
+measures eight concurrent clients. The tuner tests queues of 32 requests
+with a 10 ms wait and 16 requests with a 4 ms wait. Full mode adds eight
+requests with a 2 ms wait. Promotion checks throughput and P95 latency,
+including the single-client cost. During serving, query embedding groups
+go first within each collected window.
+
+CUDA calibration compares the Qwen reranker's full vocabulary projection with
+an eager projection onto the `no` and `yes` tokens. Both use the last hidden
+state and the same probability calculation. Compiled candidates use the full
+model. The effective configuration reports `reranker_binary_head`.
 
 The offline ADVANCED worker imports the serving model wrappers without opening
 an HTTP listener. When the prep container has no credentials, the import uses
@@ -1131,11 +1138,15 @@ proper names, rare entities and terms that should not be translated survive
 retrieval. These are real sparse COO values converted directly to Qdrant
 indices/values; **the tuner never changes `MILCO_TOP_K`, pruning, the English
 pivot mapping or LexEcho semantics.** The projection is exact and processed in
-bounded token chunks (`MILCO_PROJECTION_CHUNK_TOKENS`, default 128) so the
+bounded token chunks (128 tokens in the baseline) so the
 8,192-token sparse limit stays practical without vocabulary-wide sequence
 materialization.
-On CPU each chunk reuses its logits buffer for masking and reduces only
-the maximum weights. The English and source views keep their original IDs.
+Each chunk reuses its logits buffer for masking and reduces only the maximum
+weights. LexEcho gathers the positive source positions once. CUDA copies the
+COO indices and weights to the host before serialising the result. GPU quick
+calibration tests a chunk of 256 tokens. Full mode also tests 32, 64 and 512.
+An explicit `MILCO_PROJECTION_CHUNK_TOKENS` pins the size, including on
+installations that previously set it to 128.
 
 | Variable | Values / default | Purpose |
 |---|---|---|
@@ -1146,7 +1157,7 @@ the maximum weights. The English and source views keep their original IDs.
 | `QWEN_EMBED_CPU_MAX_LENGTH` | `2048` | CPU Compose dense safety cap |
 | `MILCO_MAX_LENGTH` | `8192` | Sparse input limit |
 | `MILCO_SOURCE_VIEW` | `true` | Preserve the LexEcho source-language view |
-| `MILCO_PROJECTION_CHUNK_TOKENS` | `128` | Exact projection chunk size |
+| `MILCO_PROJECTION_CHUNK_TOKENS` | GPU profile decision, otherwise `128` | Exact projection chunk size |
 
 ## Capabilities and limits
 

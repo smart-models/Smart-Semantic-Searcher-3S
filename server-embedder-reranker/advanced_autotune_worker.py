@@ -43,6 +43,7 @@ def _apply_candidate_environment(candidate: dict) -> None:
         },
         "sparse": {
             "runtime": "MILCO_RUNTIME",
+            "projection_chunk_tokens": "MILCO_PROJECTION_CHUNK_TOKENS",
             "precision": "MILCO_PRECISION",
             "compute_precision": "MILCO_COMPUTE_PRECISION",
             "torch_compile": "MILCO_TORCH_COMPILE",
@@ -54,6 +55,7 @@ def _apply_candidate_environment(candidate: dict) -> None:
         },
         "reranker": {
             "runtime": "QWEN_RERANK_RUNTIME",
+            "binary_head": "QWEN_RERANK_BINARY_HEAD",
             "precision": "QWEN_RERANK_PRECISION",
             "attention": "QWEN_RERANK_ATTENTION",
             "torch_compile": "QWEN_RERANK_TORCH_COMPILE",
@@ -79,6 +81,18 @@ def _apply_candidate_environment(candidate: dict) -> None:
             continue
         for key, env_name in fields.items():
             if key not in values:
+                continue
+            if (
+                env_name
+                in {
+                    "ADVANCED_QUEUE_BATCH",
+                    "ADVANCED_FLUSH_TIMEOUT_MS",
+                    "QWEN_RERANK_BINARY_HEAD",
+                    "QWEN_RERANK_TORCH_COMPILE",
+                    "MILCO_PROJECTION_CHUNK_TOKENS",
+                }
+                and os.environ.get(env_name, "").strip()
+            ):
                 continue
             value = values[key]
             if isinstance(value, (dict, list)):
@@ -792,7 +806,9 @@ def run_candidate(candidate: dict, *, script_dir: Path) -> dict:
             and requested_at_length("requests", length)
             and length not in canary_lengths
         ):
-            for clients in (1, REQUEST_PROBE_CLIENTS):
+            for clients in candidate.get(
+                "request_probe_clients", (1, REQUEST_PROBE_CLIENTS)
+            ):
                 print(
                     f"probe-start backend=requests tokens={length} clients={clients}",
                     file=sys.stderr,

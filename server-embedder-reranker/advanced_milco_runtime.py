@@ -30,16 +30,9 @@ def build_dual_view_sparse(
     pivot_rows, pivot_cols = pivot_view.nonzero(as_tuple=True)
     pivot_values = pivot_view[pivot_rows, pivot_cols].contiguous()
 
-    source_rows = torch.arange(
-        batch_size,
-        device=source_ids.device,
-    ).repeat_interleave(source_ids.size(1))
-    source_cols = source_ids.reshape(-1)
-    source_values = source_weights.reshape(-1)
-    nonzero = source_values > 0
-    source_rows = source_rows[nonzero]
-    source_cols = source_cols[nonzero] + english_vocab_size
-    source_values = source_values[nonzero]
+    source_rows, positions = (source_weights > 0).nonzero(as_tuple=True)
+    source_cols = source_ids[source_rows, positions] + english_vocab_size
+    source_values = source_weights[source_rows, positions]
 
     indices = torch.stack(
         [
@@ -86,11 +79,8 @@ def memory_bounded_milco_forward(
         end = min(sequence_length, start + projection_chunk_tokens)
         logits = model.mlm_head(hidden_states_e[:, start:end, :])
         mask = attention_mask[:, start:end].unsqueeze(-1)
-        if logits.device.type == "cpu":
-            # Avoid a second vocabulary tensor and unused argmax indices.
-            chunk_max = logits.mul_(mask).amax(dim=1)
-        else:
-            chunk_max = (logits * mask).max(dim=1).values
+        # Reuse the vocabulary projection and reduce values without argmax indices.
+        chunk_max = logits.mul_(mask).amax(dim=1)
         del logits
         pivot_max = (
             chunk_max if pivot_max is None else torch.maximum(pivot_max, chunk_max)

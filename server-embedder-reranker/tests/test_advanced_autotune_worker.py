@@ -118,9 +118,10 @@ class WorkerQualityInvariantTests(unittest.TestCase):
                     },
                     "sparse": {
                         "compute_precision": "fp16",
+                        "projection_chunk_tokens": 64,
                         "prefetch_batches": True,
                     },
-                    "reranker": {"precision": "bf16"},
+                    "reranker": {"precision": "bf16", "binary_head": True},
                     "schedule": {
                         "mode": "overlap",
                         "inference_lanes": 2,
@@ -149,6 +150,8 @@ class WorkerQualityInvariantTests(unittest.TestCase):
                 '[{"max_tokens":128,"batch_size":8}]',
             )
             self.assertEqual(os.environ["MILCO_COMPUTE_PRECISION"], "fp16")
+            self.assertEqual(os.environ["MILCO_PROJECTION_CHUNK_TOKENS"], "64")
+            self.assertEqual(os.environ["QWEN_RERANK_BINARY_HEAD"], "true")
             self.assertEqual(os.environ["MILCO_PREFETCH_BATCHES"], "true")
             self.assertEqual(os.environ["QWEN_RERANK_PRECISION"], "bf16")
             self.assertEqual(os.environ["ADVANCED_SCHEDULE_MODE"], "overlap")
@@ -162,6 +165,23 @@ class WorkerQualityInvariantTests(unittest.TestCase):
             self.assertEqual(os.environ["KMP_BLOCKTIME"], "0")
             self.assertEqual(os.environ["EMBEDDER_NUM_THREADS"], "2")
             self.assertEqual(os.environ["EMBEDDER_INTEROP_THREADS"], "1")
+
+    def test_cuda_candidate_respects_pinned_inference_settings(self):
+        explicit = {
+            "ADVANCED_QUEUE_BATCH": "12",
+            "ADVANCED_FLUSH_TIMEOUT_MS": "1",
+            "QWEN_RERANK_BINARY_HEAD": "on",
+            "QWEN_RERANK_TORCH_COMPILE": "off",
+            "MILCO_PROJECTION_CHUNK_TOKENS": "96",
+        }
+        policy = {
+            "schedule": {"queue_batch": 32, "flush_timeout_ms": 10},
+            "reranker": {"binary_head": False, "torch_compile": True},
+            "sparse": {"projection_chunk_tokens": 256},
+        }
+        with patch.dict(os.environ, explicit, clear=True):
+            worker._apply_candidate_environment({"selected": {"advanced": policy}})
+            self.assertEqual({key: os.environ[key] for key in explicit}, explicit)
 
     def test_latency_summary_reports_interpolated_p50_p95_p99(self):
         summary = worker._latency_summary([1.0, 3.0])

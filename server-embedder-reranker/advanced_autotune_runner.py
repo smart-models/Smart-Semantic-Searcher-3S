@@ -38,7 +38,7 @@ from advanced_autotune_quality import (
     evaluate_reranker,
     evaluate_sparse,
 )
-from basic_autotune import IsolatedResult, run_isolated
+from basic_autotune import IsolatedResult, parse_bool, run_isolated
 
 APP_VERSION = "1.2.0"
 
@@ -73,6 +73,46 @@ def _cpu_onnx_availability(
     return True, "local Qwen3 export is generated and validated on first use"
 
 
+def _cuda_inference_specs(fingerprint: Mapping[str, Any], full: bool) -> list[dict]:
+    """Benchmark queue latency, binary scoring and MILCO projection independently."""
+    explicit = fingerprint.get("limits_and_policy", {}).get("explicit_env", {})
+    queues = [(32, 10), (16, 4), (8, 2)] if full else [(32, 10), (16, 4)]
+    if any(
+        explicit.get(k) for k in ("ADVANCED_QUEUE_BATCH", "ADVANCED_FLUSH_TIMEOUT_MS")
+    ):
+        queues = []
+    early = [
+        {
+            "name": f"schedule-queue-batch-{size}",
+            "target_backends": ["requests"],
+            "promotion_scope": {"requests": [128]},
+            "changes": {"schedule": {"queue_batch": size, "flush_timeout_ms": ms}},
+        }
+        for size, ms in queues
+    ]
+    if not explicit.get("QWEN_RERANK_BINARY_HEAD") and not parse_bool(
+        explicit.get("QWEN_RERANK_TORCH_COMPILE")
+    ):
+        early.append(
+            {
+                "name": "cuda-reranker-binary-head",
+                "target_backends": ["reranker"],
+                "changes": {"reranker": {"binary_head": True}},
+            },
+        )
+    if not str(explicit.get("MILCO_PROJECTION_CHUNK_TOKENS") or "").strip():
+        chunks = (256, 64, 512, 32) if full else (256,)
+        early.extend(
+            {
+                "name": f"cuda-milco-projection-{size}",
+                "target_backends": ["sparse", "hybrid"],
+                "changes": {"sparse": {"projection_chunk_tokens": size}},
+            }
+            for size in chunks
+        )
+    return early
+
+
 def advanced_search_space(fingerprint: Mapping[str, Any], mode: str) -> dict:
     """Build bounded candidates from effective hardware, never model names."""
     device = _device_kind(fingerprint)
@@ -91,6 +131,9 @@ def advanced_search_space(fingerprint: Mapping[str, Any], mode: str) -> dict:
         compile_modes = ["off"] + (["default", "reduce-overhead"] if full else [])
         return {
             "device": device,
+            "inference_probes": [
+                s["name"] for s in _cuda_inference_specs(fingerprint, full)
+            ],
             "dense": {
                 "runtime": ["torch"],
                 "precision": precisions,
@@ -303,6 +346,8 @@ def baseline_candidate(
     if device_kind == "cuda":
         candidate["target_backends"].append("requests")
         candidate.setdefault("backend_token_lengths", {})["requests"] = [128]
+        if config.mode == "full":
+            candidate["request_probe_clients"] = [1, 8, 32]
     if device_kind == "cpu":
         canary_buckets = (1024, 2048, 8192)
         max_lengths = {
@@ -734,6 +779,7 @@ def tuning_candidate_specs(
                     "changes": {
                         "reranker": {
                             "runtime": "torch",
+                            **({"binary_head": False} if device == "cuda" else {}),
                             "torch_compile": True,
                             "torch_compile_mode": "default",
                         }
@@ -770,6 +816,7 @@ def tuning_candidate_specs(
                     "changes": {
                         "reranker": {
                             "runtime": "torch",
+                            **({"binary_head": False} if device == "cuda" else {}),
                             "torch_compile": True,
                             "torch_compile_mode": "reduce-overhead",
                         }
@@ -919,15 +966,12 @@ def tuning_candidate_specs(
     else:
         specs[0:0] = batch_specs
     if device == "cuda":
-        specs.insert(
-            len(batch_specs),
-            {
-                "name": "schedule-queue-batch-32",
-                "target_backends": ["requests"],
-                "promotion_scope": {"requests": [128]},
-                "changes": {"schedule": {"queue_batch": 32, "flush_timeout_ms": 10}},
-            },
-        )
+        explicit = fingerprint.get("limits_and_policy", {}).get("explicit_env", {})
+        if explicit.get("QWEN_RERANK_TORCH_COMPILE") or parse_bool(
+            explicit.get("QWEN_RERANK_BINARY_HEAD")
+        ):
+            specs = [s for s in specs if not s["name"].startswith("reranker-compile-")]
+        specs[:0] = _cuda_inference_specs(fingerprint, config.mode == "full")
     if device == "cpu" and config.mode == "full":
         # Measure portable dense runtimes immediately after the safe baseline.
         # A CPU FULL run otherwise spends its finite budget on batch/topology

@@ -310,10 +310,17 @@ class SearchSpaceTests(unittest.TestCase):
         self.assertIn("dense-geometric-batch-policy", names)
         self.assertIn("sparse-geometric-batch-policy", names)
         self.assertIn("reranker-geometric-batch-policy", names)
-        self.assertEqual(specs[0]["name"], "dense-geometric-batch-policy")
-        self.assertEqual(specs[1]["name"], "hybrid-cuda-overlap")
-        self.assertEqual(specs[2]["name"], "sparse-geometric-batch-policy")
-        self.assertEqual(specs[3]["name"], "reranker-geometric-batch-policy")
+        ordered = [s["name"] for s in specs]
+        start = ordered.index("dense-geometric-batch-policy")
+        self.assertEqual(
+            ordered[start : start + 4],
+            [
+                "dense-geometric-batch-policy",
+                "hybrid-cuda-overlap",
+                "sparse-geometric-batch-policy",
+                "reranker-geometric-batch-policy",
+            ],
+        )
         batch_spec = next(
             item for item in specs if item["name"] == "dense-geometric-batch-policy"
         )
@@ -332,6 +339,10 @@ class SearchSpaceTests(unittest.TestCase):
             device_kind="cuda",
         )
         specs = runner.tuning_candidate_specs(fingerprint(memory_gib=8), config)
+        first = next(
+            i for i, s in enumerate(specs) if s.get("search_family") == "dense-batch"
+        )
+        specs = specs[first:]
 
         self.assertEqual(
             [item["name"] for item in specs[:8]],
@@ -361,7 +372,11 @@ class SearchSpaceTests(unittest.TestCase):
 
         large = runner.tuning_candidate_specs(fingerprint(memory_gib=24), config)
         self.assertEqual(
-            [item["search_value"] for item in large[:3]],
+            [
+                item["search_value"]
+                for item in large
+                if item.get("search_family") == "dense-batch"
+            ][:3],
             [64, 128, 256],
         )
 
@@ -462,8 +477,11 @@ class SearchSpaceTests(unittest.TestCase):
         self.assertEqual(tokens_at_512(quick_dense(16)), 16384)
         self.assertEqual(tokens_at_512(quick_dense(24)), 32768)
         large_full = runner.tuning_candidate_specs(fingerprint(memory_gib=24), full)
-        self.assertEqual(large_full[0]["name"], "dense-geometric-batch-64")
-        self.assertEqual(tokens_at_512(large_full[0]), 32768)
+        first_dense = next(
+            s for s in large_full if s.get("search_family") == "dense-batch"
+        )
+        self.assertEqual(first_dense["name"], "dense-geometric-batch-64")
+        self.assertEqual(tokens_at_512(first_dense), 32768)
 
     def test_default_budget_grows_to_fit_the_measured_baseline_within_its_ceiling(self):
         config = schema.AdvancedAutotuneConfig.from_env(
@@ -542,7 +560,41 @@ class SearchSpaceTests(unittest.TestCase):
         cpu = runner.baseline_candidate(fingerprint("cpu"), config)
         self.assertNotIn("requests", cpu["target_backends"])
 
-    def test_quick_and_full_cuda_offer_one_coalescing_candidate(self):
+    def test_cuda_probes_latency_and_projection_with_operator_overrides(self):
+        config = schema.AdvancedAutotuneConfig.from_env(
+            {"SMART_EMBEDDER_AUTOTUNE": "full"}, device_kind="cuda"
+        )
+        current = fingerprint()
+        specs = runner.tuning_candidate_specs(current, config)
+        self.assertEqual(specs[0]["name"], "schedule-queue-batch-32")
+        self.assertEqual(
+            {
+                s["changes"]["sparse"]["projection_chunk_tokens"]
+                for s in specs
+                if s["name"].startswith("cuda-milco-projection")
+            },
+            {32, 64, 256, 512},
+        )
+        self.assertEqual(
+            runner.baseline_candidate(current, config)["request_probe_clients"],
+            [1, 8, 32],
+        )
+        current["limits_and_policy"] = {
+            "explicit_env": {
+                "MILCO_PROJECTION_CHUNK_TOKENS": "96",
+                "QWEN_RERANK_BINARY_HEAD": "false",
+                "ADVANCED_QUEUE_BATCH": "10",
+            }
+        }
+        names = [s["name"] for s in runner.tuning_candidate_specs(current, config)]
+        self.assertFalse(any(n.startswith("cuda-milco-projection") for n in names))
+        self.assertNotIn("cuda-reranker-binary-head", names)
+        self.assertFalse(any(n.startswith("schedule-queue-batch-") for n in names))
+        current["limits_and_policy"]["explicit_env"]["QWEN_RERANK_BINARY_HEAD"] = "on"
+        names = [s["name"] for s in runner.tuning_candidate_specs(current, config)]
+        self.assertFalse(any(n.startswith("reranker-compile-") for n in names))
+
+    def test_quick_and_full_cuda_offer_coalescing_candidates(self):
         for mode in ("quick", "full"):
             config = schema.AdvancedAutotuneConfig.from_env(
                 {"HF_HOME": "/models", "SMART_EMBEDDER_AUTOTUNE": mode},

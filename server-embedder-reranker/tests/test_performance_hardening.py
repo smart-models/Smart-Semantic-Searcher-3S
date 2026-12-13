@@ -495,6 +495,9 @@ class FakeSparseValues:
     def float(self):
         return self
 
+    def to(self, target, *, non_blocking):
+        return self
+
     def cpu(self):
         return self
 
@@ -510,6 +513,9 @@ class FakeSparseIndices:
 
     def __getitem__(self, key):
         return FakeCpuList(list(range(self._n)))
+
+    def to(self, target, *, non_blocking):
+        return FakeCpuList([self[i].tolist() for i in range(2)])
 
 
 class FakeSparseReps:

@@ -81,6 +81,7 @@ ADVANCED_EXPLICIT_ENV = (
     "QWEN_RERANK_PRECISION",
     "QWEN_RERANK_ATTENTION",
     "QWEN_RERANK_TORCH_COMPILE",
+    "QWEN_RERANK_BINARY_HEAD",
     "QWEN_RERANK_TORCH_COMPILE_MODE",
     "QWEN_RERANK_BATCH_POLICY",
     "QWEN_RERANK_MAX_BATCH_TOKENS_POLICY",
@@ -288,6 +289,11 @@ def validate_advanced_selected(selected: Any) -> bool:
         for key in ("batch_policy", "max_batch_tokens_policy"):
             if not isinstance(policy.get(key), list):
                 return False
+    chunk = advanced["sparse"].get("projection_chunk_tokens", 128)
+    if not _is_positive_int(chunk) or chunk > 8192:
+        return False
+    if not isinstance(advanced["reranker"].get("binary_head", False), bool):
+        return False
     schedule = advanced["schedule"]
     return bool(
         isinstance(schedule, Mapping)

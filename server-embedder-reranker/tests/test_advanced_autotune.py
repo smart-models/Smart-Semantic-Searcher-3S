@@ -405,6 +405,19 @@ class AdvancedProfileTests(unittest.TestCase):
         self.assertIsNone(loaded)
         self.assertFalse(subject.validate_advanced_selected({"advanced": {}}))
 
+    def test_cuda_projection_policy_validates_optional_fields(self):
+        selected = subject.safe_advanced_defaults("cuda")
+        self.assertTrue(subject.validate_advanced_selected(selected))
+        sparse = selected["advanced"]["sparse"]
+        for value in (0, True, 8193, "128"):
+            sparse["projection_chunk_tokens"] = value
+            self.assertFalse(subject.validate_advanced_selected(selected))
+        sparse["projection_chunk_tokens"] = 256
+        selected["advanced"]["reranker"]["binary_head"] = True
+        self.assertTrue(subject.validate_advanced_selected(selected))
+        selected["advanced"]["reranker"]["binary_head"] = "false"
+        self.assertFalse(subject.validate_advanced_selected(selected))
+
     def test_version_one_profile_is_invalidated_for_new_schedule_evidence(self):
         """A profile predating reranker admission checks cannot be reused."""
         selected = subject.safe_advanced_defaults("cpu")
