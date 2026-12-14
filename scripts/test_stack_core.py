@@ -12,8 +12,10 @@ import json
 import subprocess
 import sys
 from dataclasses import asdict
+from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts.stack_core import (
     EXIT_INVALID,
@@ -1039,3 +1041,13 @@ def test_basic_cpu_budget_is_scoped_and_respects_overrides():
     assert "STACK_EMBEDDER_CPU_QUOTA" not in gpu_plan().environment
     with pytest.raises(ConfigurationError, match="BASIC_CPU_LIMIT"):
         gpu_plan({"BASIC_CPU_LIMIT": "-1"}, hardware="cpu")
+
+
+def test_compose_passes_hnsw_inline_storage_without_a_default():
+    """The middleware receives the setting only when the operator writes it."""
+    compose = yaml.safe_load(
+        (Path(__file__).parents[1] / "compose.yml").read_text(encoding="utf-8")
+    )
+    environment = compose["services"]["middleware"]["environment"]
+    assert "HNSW_INLINE_STORAGE" in environment
+    assert environment["HNSW_INLINE_STORAGE"] is None
