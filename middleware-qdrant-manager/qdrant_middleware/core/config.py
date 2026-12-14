@@ -266,7 +266,7 @@ class Settings(BaseSettings):
     memmap_threshold: int = Field(20_000, alias="MEMMAP_THRESHOLD", ge=0)
     shard_number: int = Field(1, alias="SHARD_NUMBER", ge=1)
     replication_factor: int = Field(1, alias="REPLICATION_FACTOR", ge=1)
-    hnsw_inline_storage: bool = Field(True, alias="HNSW_INLINE_STORAGE")
+    hnsw_inline_storage: bool = Field(False, alias="HNSW_INLINE_STORAGE")
     dense_float16: bool = Field(True, alias="DENSE_FLOAT16")
     prevent_unoptimized: bool = Field(True, alias="PREVENT_UNOPTIMIZED")
     sparse_float16: bool = Field(True, alias="QDRANT_SPARSE_FLOAT16")

@@ -88,6 +88,21 @@ def _collection_info(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("explicit", [False, True])
+def test_legacy_inline_storage_is_valid_unless_explicitly_pinned(monkeypatch, explicit):
+    monkeypatch.delenv("HNSW_INLINE_STORAGE", raising=False)
+    options = {"HNSW_INLINE_STORAGE": False} if explicit else {}
+    settings = Settings(
+        _env_file=None, MIDDLEWARE_ALLOW_UNAUTHENTICATED_LOCAL=True, **options
+    )
+    info = _collection_info(settings=settings)
+    info.config.params.vectors[
+        settings.dense_vector_name
+    ].hnsw_config.inline_storage = True
+    findings = _validate_schema(info, CollectionSchema(), settings)
+    assert any(f.field == "inline_storage" for f in findings) is explicit
+
+
 def test_structural_schema_skips_dense_on_disk_check():
     settings = _base_settings()
     info = _collection_info(dense_on_disk=False, settings=settings)

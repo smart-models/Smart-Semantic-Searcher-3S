@@ -328,8 +328,11 @@ def _validate_dense_hnsw(hnsw: Any, settings: Settings) -> list[SchemaFinding]:
             )
         )
     inline_storage = getattr(hnsw, "inline_storage", None)
-    if inline_storage is not None and not _same_optional_bool(
-        inline_storage, settings.hnsw_inline_storage
+    # Both shipped defaults are valid unless the operator pins a layout.
+    if (
+        "hnsw_inline_storage" in settings.model_fields_set
+        and inline_storage is not None
+        and not _same_optional_bool(inline_storage, settings.hnsw_inline_storage)
     ):
         errors.append(
             _finding(

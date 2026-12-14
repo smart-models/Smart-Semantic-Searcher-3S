@@ -610,7 +610,7 @@ collections — the schema check starts reporting those as divergent instead.
 | `HNSW_M` | `16` | Dense HNSW edges per node; `0` disables the global graph. |
 | `HNSW_EF_CONSTRUCT` | `200` | Dense HNSW build-time search breadth. |
 | `HNSW_FULL_SCAN_THRESHOLD` | `10000` | Dense query-planner threshold in KB; smaller estimated vector sets favour a full scan over HNSW traversal. |
-| `HNSW_INLINE_STORAGE` | `true` | Store copies of original and quantized vectors inside the HNSW index to reduce disk seeks; requires quantization. |
+| `HNSW_INLINE_STORAGE` | `false` | Default for new collections. With the setting unset, schema checks accept both layouts. Reindex preserves the source vector’s inline setting. Enabling inline storage requires quantization. On Qdrant 1.20, rebuilt inline segments store originals inside HNSW along with quantized copies of neighbors. Graph memory placement governs those originals. |
 | `DENSE_ON_DISK` | `true` | Store dense vectors on disk. |
 | `DENSE_FLOAT16` | `true` | Store dense values as float16. |
 | `SPARSE_ON_DISK` | `true` | Store sparse vectors on disk. |

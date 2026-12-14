@@ -476,6 +476,9 @@ async def test_reindex_target_preserves_source_vector_toggles_not_global_default
         source_sparse_on_disk=False,
         source_sparse_idf=False,
     )
+    client.config.params.vectors["dense"].hnsw_config = SimpleNamespace(
+        inline_storage=True
+    )
     manager = VectorReindexManager()
 
     started = await manager.start(client, _Embedder(), "docs", _settings())
@@ -483,6 +486,7 @@ async def test_reindex_target_preserves_source_vector_toggles_not_global_default
 
     dense_diff = client.last_vectors_config[started.target_vectors.dense]
     sparse_params = client.last_sparse_vectors_config[started.target_vectors.sparse]
+    assert dense_diff.hnsw_config.inline_storage is True
     assert dense_diff.on_disk is False
     assert sparse_params.index.on_disk is False
     assert sparse_params.modifier == Modifier.NONE

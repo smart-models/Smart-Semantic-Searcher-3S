@@ -71,20 +71,16 @@ def _target_vector_names(
 
 
 class _SourceVectorToggles:
-    """The source collection's own on_disk/IDF storage toggles.
+    """Source storage layout and IDF modifier carried over during reindex."""
 
-    A reindex regenerates vectors under a new embedding contract; it must
-    not also silently re-tier storage or flip the IDF modifier to whatever
-    the operator's current .env happens to say. These three values -- and
-    only these three -- are read from the collection's own live config
-    instead of ``Settings``, mirroring the fields ``qdrant_create_collection``
-    and ``qdrant_update_schema_toggles`` actually expose per collection.
-    Every other reindex-time knob (HNSW params, datatype, sparse full-scan
-    threshold) is not a per-collection toggle at all, so it legitimately
-    still comes from ``Settings``.
-    """
-
-    def __init__(self, dense_on_disk: bool, sparse_on_disk: bool, sparse_idf: bool):
+    def __init__(
+        self,
+        dense_on_disk: bool,
+        sparse_on_disk: bool,
+        sparse_idf: bool,
+        inline_storage: bool | None,
+    ):
+        self.inline_storage = inline_storage
         self.dense_on_disk = dense_on_disk
         self.sparse_on_disk = sparse_on_disk
         self.sparse_idf = sparse_idf
@@ -112,6 +108,9 @@ def _source_vector_toggles(
     sparse_on_disk = getattr(sparse_index, "on_disk", None) if sparse_index else None
     sparse_modifier = getattr(sparse_cfg, "modifier", None) if sparse_cfg else None
     return _SourceVectorToggles(
+        inline_storage=getattr(
+            getattr(dense_cfg, "hnsw_config", None), "inline_storage", None
+        ),
         dense_on_disk=(
             dense_on_disk if dense_on_disk is not None else settings.dense_on_disk
         ),
@@ -505,7 +504,7 @@ class VectorReindexManager:
                             m=settings.hnsw_m,
                             ef_construct=settings.hnsw_ef_construct,
                             full_scan_threshold=settings.hnsw_full_scan_threshold,
-                            inline_storage=settings.hnsw_inline_storage,
+                            inline_storage=source_toggles.inline_storage,
                         ),
                     )
                 },

@@ -86,6 +86,23 @@ class RecordingCreateClient:
         return None
 
 
+@pytest.mark.parametrize("override", [None, True])
+async def test_create_collection_inline_storage_default_and_override(
+    monkeypatch, override
+):
+    monkeypatch.delenv("HNSW_INLINE_STORAGE", raising=False)
+    options = {} if override is None else {"HNSW_INLINE_STORAGE": override}
+    settings = Settings(
+        _env_file=None, MIDDLEWARE_ALLOW_UNAUTHENTICATED_LOCAL=True, **options
+    )
+    client = RecordingCreateClient()
+    await qdrant_collections.create_collection(
+        client, "demo", recreate=False, schema=CollectionSchema(), settings=settings
+    )
+    dense = client.create_kwargs["vectors_config"][settings.dense_vector_name]
+    assert dense.hnsw_config.inline_storage is (override is True)
+
+
 @pytest.mark.asyncio
 async def test_create_collection_uses_schema_on_disk_payload_override():
     settings = Settings(
