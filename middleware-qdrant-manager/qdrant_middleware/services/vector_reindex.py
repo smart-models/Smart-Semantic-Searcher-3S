@@ -91,11 +91,14 @@ def _source_vector_toggles(
     active_vectors: ActiveVectorNames,
     settings: Settings,
 ) -> _SourceVectorToggles:
-    """Read the source collection's live on_disk/IDF toggles.
+    """Read the source collection's live storage layout and IDF toggles.
 
-    Defaults to ``settings`` only when the live config carries no usable
-    value (should not happen for a collection that already passed reindex
-    preflight).
+    ``on_disk`` and the IDF modifier default to ``settings`` only when the
+    live config carries no usable value (should not happen for a collection
+    that already passed reindex preflight). ``inline_storage`` never falls
+    back to ``settings``: it stays ``None`` when the dense vector carries no
+    per-vector override, so the target inherits the collection-level HNSW
+    config just as the source did.
     """
     dense_cfg = _get_named_config(
         getattr(config.params, "vectors", None), active_vectors.dense
