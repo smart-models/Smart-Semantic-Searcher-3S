@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from qdrant_client.models import Modifier
 
 from qdrant_middleware.core.config import Settings
-from qdrant_middleware.inprocess.profile import MINI_DENSE_DIMENSION
+from qdrant_middleware.inprocess.profile import MINI_DENSE_DIMENSION, MINI_MAX_THREADS
 from qdrant_middleware.main import create_app
 from qdrant_middleware.repositories import qdrant_collections
 from qdrant_middleware.schemas.collections import CollectionSchema
@@ -154,10 +154,16 @@ def test_unknown_backend_is_rejected():
         make_settings(EMBEDDING_BACKEND="gpu")
 
 
-@pytest.mark.parametrize("threads", [0, 65])
+@pytest.mark.parametrize("threads", [0, MINI_MAX_THREADS + 1])
 def test_inprocess_threads_are_bounded(threads):
     with pytest.raises(ValidationError):
         make_settings(INPROCESS_EMBED_THREADS=threads)
+
+
+def test_inprocess_threads_accept_the_pool_ceiling():
+    """With tuning off this is the count both resident pools are built with."""
+    settings = make_settings(INPROCESS_EMBED_THREADS=MINI_MAX_THREADS)
+    assert settings.inprocess_embed_threads == MINI_MAX_THREADS
 
 
 def test_inprocess_model_dir_is_read_from_the_environment_alias():

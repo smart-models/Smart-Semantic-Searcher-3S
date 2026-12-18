@@ -17,6 +17,7 @@ from qdrant_middleware.inprocess.bootstrap import _write_atomic, model_path
 from qdrant_middleware.inprocess.profile import (
     MINI_BATCH_SIZE,
     MINI_DENSE_REVISION,
+    MINI_MAX_THREADS,
     MINI_RERANKER_DIR,
     MINI_RERANKER_REVISION,
 )
@@ -46,7 +47,7 @@ def _resources(cap: int, root: Path = Path("/sys/fs/cgroup")) -> tuple[int, int]
     """Intersect process affinity and host RAM with cgroup v1 or v2 limits."""
     # Two resident ORT pools must share the 100-task limit with the API.
     cpus = min(
-        32,
+        MINI_MAX_THREADS,
         cap,
         len(os.sched_getaffinity(0))
         if hasattr(os, "sched_getaffinity")

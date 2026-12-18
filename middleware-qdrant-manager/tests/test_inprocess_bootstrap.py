@@ -20,6 +20,7 @@ from qdrant_middleware.inprocess.profile import (
     MINI_DENSE_FILES,
     MINI_DENSE_REPOSITORY,
     MINI_DENSE_REVISION,
+    MINI_MAX_THREADS,
     MINI_RERANKER_DIR,
     MINI_RERANKER_FILES,
     MINI_RERANKER_MODEL,
@@ -356,6 +357,28 @@ def test_main_returns_one_and_logs_without_secrets_on_failure(
     assert "OSError" in caplog.text
     assert "connection reset" in caplog.text
     assert "hf_secret_value" not in caplog.text
+
+
+@pytest.mark.parametrize("threads", ["0", str(MINI_MAX_THREADS + 1)])
+def test_main_refuses_threads_outside_the_pool_ceiling(
+    monkeypatch, tmp_path, caplog, threads
+):
+    """The init container applies the same thread range as Settings."""
+    tuned: list[int] = []
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(bootstrap_module, "prepare_model", lambda d, **_: d)
+    monkeypatch.setattr(
+        "qdrant_middleware.inprocess.autotune.resolve_tuning",
+        lambda _root, cap, **_: tuned.append(cap),
+    )
+    monkeypatch.setenv("INPROCESS_MODEL_DIR", str(tmp_path))
+    monkeypatch.setenv("INPROCESS_EMBED_THREADS", threads)
+
+    with caplog.at_level("ERROR"):
+        assert main() == 1
+
+    assert tuned == []
+    assert f"between 1 and {MINI_MAX_THREADS}" in caplog.text
 
 
 def test_default_model_dir_matches_the_settings_default():

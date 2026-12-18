@@ -10,7 +10,7 @@ from typing import Literal
 from pydantic import AnyHttpUrl, Field, PrivateAttr, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from qdrant_middleware.inprocess.profile import MINI_DENSE_DIMENSION
+from qdrant_middleware.inprocess.profile import MINI_DENSE_DIMENSION, MINI_MAX_THREADS
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 QDRANT_ROOT = PACKAGE_ROOT
@@ -186,7 +186,7 @@ class Settings(BaseSettings):
         "smart-embedder", alias="EMBEDDING_BACKEND"
     )
     inprocess_embed_threads: int = Field(
-        4, alias="INPROCESS_EMBED_THREADS", ge=1, le=64
+        4, alias="INPROCESS_EMBED_THREADS", ge=1, le=MINI_MAX_THREADS
     )
     inprocess_model_dir: Path = Field(
         Path("/app/mini_model"), alias="INPROCESS_MODEL_DIR"

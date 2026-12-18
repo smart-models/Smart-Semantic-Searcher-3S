@@ -37,6 +37,11 @@ MINI_QUERY_PROMPT = (
 )
 MINI_MAX_TOKENS = 1024
 MINI_BATCH_SIZE = 1
+# Ceiling of each ONNX Runtime thread pool, with tuning on or off. Both models
+# stay loaded, each pool holding about this many threads, and the middleware
+# runs under ``pids_limit: 100``: two larger pools leave the API no threads.
+# Settings, the init container and the tuner all enforce it.
+MINI_MAX_THREADS = 32
 
 MINI_RERANKER_MODEL = "Horizon-Labs/multilingual-reranker-small"
 MINI_RERANKER_REVISION = "71cee4be46041e0d204350b57189e5903fe735e1"

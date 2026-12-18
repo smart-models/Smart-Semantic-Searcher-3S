@@ -31,6 +31,7 @@ from qdrant_middleware.inprocess.profile import (
     MINI_DENSE_FILES,
     MINI_DENSE_REPOSITORY,
     MINI_DENSE_REVISION,
+    MINI_MAX_THREADS,
     MINI_RERANKER_DIR,
     MINI_RERANKER_FILES,
     MINI_RERANKER_MODEL,
@@ -242,8 +243,10 @@ def main() -> int:
         from qdrant_middleware.inprocess.autotune import resolve_tuning
 
         cap = int(os.getenv("INPROCESS_EMBED_THREADS", "4"))
-        if not 1 <= cap <= 64:
-            raise ValueError("INPROCESS_EMBED_THREADS must be between 1 and 64")
+        if not 1 <= cap <= MINI_MAX_THREADS:
+            raise ValueError(
+                f"INPROCESS_EMBED_THREADS must be between 1 and {MINI_MAX_THREADS}"
+            )
         resolve_tuning(model_dir, cap, prepare=True)
     except Exception as exc:
         logger.error("Mini model preparation failed: %s: %s", type(exc).__name__, exc)

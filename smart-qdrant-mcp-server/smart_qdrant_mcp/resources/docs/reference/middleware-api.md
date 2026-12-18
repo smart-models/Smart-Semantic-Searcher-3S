@@ -570,7 +570,7 @@ authoritative ranges live in `.env.example` and are enforced by
 | `SMART_EMBEDDER_RERANK_BATCH_SIZE` | `32` | Maximum passages per rerank sub-batch. |
 | `SMART_EMBEDDER_EMBED_CONCURRENCY` | `4` | Maximum concurrent embedding sub-batches. |
 | `EMBEDDING_BACKEND` | `smart-embedder` | `smart-embedder` or `inprocess`. `compose.mini.yml` sets `inprocess` for the `mini` profile; set it by hand only for a native run. |
-| `INPROCESS_EMBED_THREADS` | `4` | ONNX Runtime thread ceiling per in-process model (fixed with tuning off), `1` to `64`; `mini` only. Compose passes it from `.env`. |
+| `INPROCESS_EMBED_THREADS` | `4` | ONNX Runtime thread ceiling per in-process model (fixed with tuning off), `1` to `32`; `mini` only. Compose passes it from `.env`. |
 | `SMART_EMBEDDER_AUTOTUNE` | `quick` in Compose, `off` for native mini | Mini reads the process environment during preparation and serving. See [CPU calibration](#under-the-mini-profile). |
 | `SMART_EMBEDDER_AUTOTUNE_FORCE` | `false` | Mini init only. Ignore a compatible cached decision during preparation. |
 | `INPROCESS_MODEL_DIR` | `/app/mini_model` | Where both in-process models are read from; the `middleware-mini-model` volume is mounted there read-only. `mini` only. |
@@ -833,8 +833,9 @@ above still holds; these rules change or add to it.
 - **CPU calibration.** The mini init container runs a local benchmark after
   preparing both models. It reads CPU affinity, physical RAM and cgroup v1/v2
   limits under the same Docker quotas as the middleware. On Linux it also checks
-  available host memory. `INPROCESS_EMBED_THREADS` caps each thread pool,
-  with a ceiling of 32 during calibration to leave room for other threads.
+  available host memory. `INPROCESS_EMBED_THREADS` caps each thread pool at
+  32 at most, with tuning on or off: both pools stay loaded and must leave
+  room for the API's threads under the middleware's `pids_limit`.
   The launcher’s `quick` default tries half and all of the effective thread
   budget. `full` adds one thread and uses the median of three timed runs.
   Each model gets its own settings. The tuner compares each warmed candidate
